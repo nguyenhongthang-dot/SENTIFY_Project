@@ -1,0 +1,303 @@
+:host {
+  all: initial;
+}
+* {
+  box-sizing: border-box;
+  font-family: "Inter", "Segoe UI", Arial, sans-serif;
+}
+
+.stage {
+  position: fixed;
+  inset: 0;
+  background: rgba(0, 0, 0, 0.4);
+  display: flex;
+  justify-content: center;
+  align-items: center;
+}
+
+/* Cửa sổ Qt là 560x780 nhưng có margin 10px => khung vàng thực tế 540x760 */
+.card {
+  width: 540px;
+  height: 760px;
+  flex: none;
+  background: #fff08c;
+  border-radius: 30px;
+  padding: 10px;
+  box-shadow: 0 10px 40px rgba(0, 0, 0, 0.35);
+  transform-origin: center center;
+}
+.inner {
+  width: 100%;
+  height: 100%;
+  background: linear-gradient(180deg, #ffffff 0%, #ffffff 25%, #b6c3cd 100%);
+  border-radius: 20px;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+}
+
+/* ---------- Header ---------- */
+.header {
+  position: relative;
+  height: 140px;
+  flex: none;
+  padding: 14px 20px 12px 20px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+}
+.header-bg {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+}
+.title-svg {
+  position: relative;
+  width: 100%;
+  height: 66px;
+  flex: none;
+  overflow: visible;
+}
+.sub {
+  position: relative;
+  margin: 0;
+  color: #fff;
+  font-size: 18px;
+  font-weight: 700;
+  text-align: center;
+}
+.close {
+  position: absolute;
+  top: 12px;
+  right: 6px;
+  width: 34px;
+  height: 34px;
+  background: #fff;
+  color: #e8553a;
+  border: none;
+  border-radius: 17px;
+  font-weight: 700;
+  font-size: 17px;
+  cursor: pointer;
+  padding: 0;
+  display: flex;
+  justify-content: center;
+  align-items: center;
+}
+.close:hover {
+  background: #fadbd8;
+}
+
+/* ---------- Body ---------- */
+.body {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 18px 24px 22px 24px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.alert-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex: none;
+}
+.icon {
+  width: 28px;
+  height: 28px;
+  border-radius: 14px;
+  flex: none;
+  color: #fff;
+  font-size: 17px;
+  font-weight: 700;
+  display: flex;
+  justify-content: center;
+  align-items: center;
+}
+.alert-title {
+  font-size: 16px;
+  font-weight: 700;
+}
+
+/* line-height 28px = 140% của line-spacing Qt => đúng khoảng dòng trong popup Python */
+.advice {
+  margin: 0;
+  flex: 1 0 auto;
+  color: #64748b;
+  font-size: 15px;
+  line-height: 28px;
+  text-align: justify;
+}
+
+.suggest-label {
+  flex: none;
+  height: 46px;
+  margin-top: 6px;
+  padding-left: 20px;
+  display: flex;
+  align-items: center;
+  background: linear-gradient(90deg, #ea6137 0%, #d73d35 58%);
+  color: #fff;
+  border-radius: 12px;
+  font-weight: 700;
+  font-size: 13px;
+}
+
+.sugg {
+  flex: none;
+  width: 100%;
+  height: 46px;
+  display: flex;
+  align-items: center;
+  text-align: left;
+  padding: 0 16px 0 20px;
+  line-height: 1.25;
+  background: #7fc1cc;
+  color: #fff;
+  border: none;
+  border-radius: 12px;
+  font-size: 13px;
+  font-weight: 700;
+  cursor: pointer;
+  transition:
+    transform 0.18s ease,
+    background 0.18s ease,
+    box-shadow 0.18s ease;
+}
+.sugg:hover {
+  background: #7fc1cc;
+  transform: scale(1.04);
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.18);
+}
+.sugg.active {
+  background: #038998;
+  transform: scale(1.04);
+  box-shadow: 0 4px 12px rgba(3, 137, 152, 0.35);
+}
+.sugg.active:hover {
+  background: #027583;
+}
+.sugg.bump {
+  animation: bump 0.35s ease;
+}
+
+@keyframes bump {
+  0% {
+    transform: scale(1);
+  }
+  35% {
+    transform: scale(0.93);
+  }
+  70% {
+    transform: scale(1.07);
+  }
+  100% {
+    transform: scale(1.04);
+  }
+}
+@keyframes press {
+  0% {
+    transform: scale(1);
+  }
+  40% {
+    transform: scale(0.88);
+  }
+  75% {
+    transform: scale(1.06);
+  }
+  100% {
+    transform: scale(1);
+  }
+}
+
+.action {
+  display: flex;
+  justify-content: flex-end;
+  flex: none;
+}
+.use {
+  width: 140px;
+  height: 40px;
+  background: #6fb9c9;
+  color: #fff;
+  border: none;
+  border-radius: 10px;
+  font-weight: 700;
+  font-size: 14px;
+  cursor: pointer;
+  transition:
+    background 0.18s ease,
+    transform 0.18s ease;
+}
+.use:disabled {
+  background: #6fb9c9;
+}
+.use:not(:disabled):hover {
+  background: #4fa9bb;
+  transform: scale(1.05);
+}
+.use.active {
+  background: #038998;
+}
+.use.active:hover {
+  background: #027583;
+}
+.use.press {
+  animation: press 0.3s ease;
+}
+
+/* ---------- Thông báo "Đã sao chép gợi ý" ---------- */
+.toast-stage {
+  position: fixed;
+  inset: 0;
+  display: flex;
+  justify-content: center;
+  align-items: center;
+}
+.toast {
+  width: 280px;
+  height: 160px;
+  background: #a8d6de;
+  border-radius: 30px;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  align-items: center;
+  gap: 8px;
+  box-shadow: 0 10px 40px rgba(0, 0, 0, 0.25);
+  animation: toastLife 2s ease forwards;
+}
+.toast-icon {
+  width: 44px;
+  height: 44px;
+  flex: none;
+}
+.toast-text {
+  color: #026671;
+  font-size: 22px;
+  font-weight: 600;
+}
+
+/* hiện nhanh -> giữ -> mờ dần ở cuối (tổng 1.5 giây) */
+@keyframes toastLife {
+  0% {
+    opacity: 0;
+    transform: scale(0.9);
+  }
+  12% {
+    opacity: 1;
+    transform: scale(1);
+  }
+  80% {
+    opacity: 1;
+    transform: scale(1);
+  }
+  100% {
+    opacity: 0;
+    transform: scale(0.98);
+  }
+}

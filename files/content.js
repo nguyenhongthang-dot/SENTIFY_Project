@@ -1,14 +1,125 @@
-// KKKK
+// ===== SENTIFY content.js — bản chống mất tin =====
+// ===== BẢNG CHẨN ĐOÁN (góc dưới trái trang) — xóa khối này khi đã sửa xong =====
+const FORCE_ALLOW_GROUP = false; // true = KHÔNG chặn nhóm (chỉ dùng để test)
+const diag = {
+  jarText: "-",
+  advice: "-",
+  reason: "-",
+  stage: "đang khởi động...",
+  name: "-",
+  group: "-",
+  elems: "-",
+  count: "-",
+  sent: 0,
+  resp: "chưa gửi lần nào",
+  err: "",
+};
+function renderDiag() {
+  if (!document.body) return;
+  let b = document.getElementById("sentify-diag");
+  if (!b) {
+    b = document.createElement("div");
+    b.id = "sentify-diag";
+    b.style.cssText =
+      "position:fixed;left:8px;bottom:8px;z-index:2147483647;background:#000e;color:#0f0;font:12px/1.5 monospace;padding:8px 12px;border-radius:8px;pointer-events:none;max-width:520px;white-space:pre-wrap";
+    document.body.appendChild(b);
+  }
+  const t = `SENTIFY content.js: ĐÃ CHẠY
+Bước: ${diag.stage}
+Tên đối phương: ${diag.name}
+Là nhóm?: ${diag.group}
+Lý do: ${diag.reason}
+Số khối text thấy: ${diag.elems}
+Đếm tin mới: ${diag.count}/${BATCH_SIZE}
+Đã gửi lên background: ${diag.sent} lần
+Phản hồi: ${diag.resp}
+AI nói: ${diag.advice}
+Tin vừa gửi Gemini (A=bạn, B=đối phương):
+${diag.jarText}${diag.err ? "\nLỖI: " + diag.err : ""}`;
+  if (b.textContent !== t) b.textContent = t;
+}
 
-// Dùng URL làm Lọ, lưu tên thật và chữ ký mốc tin nhắn
+// Dùng đường dẫn URL làm Lọ
 const chatMemory = {};
-// Cấu trúc: chatMemory[chatId] = { partnerName, lastSig, jar: [...], pending }
+// Cấu trúc: chatMemory[chatId] = { partnerName, tail: [sig...], jar: [...], count }
 
 let currentUrl = location.href;
+let settleUntil = 0; // (chuyển lên đây để khối lưu mốc bên dưới dùng được)
 
 const BATCH_SIZE = 5; // đủ 5 tin mới thì gửi
 const JAR_MAX = 15; // lọ tối đa 15 tin
 const JAR_REMOVE = 2; // đủ 15 thì xóa 2 tin cũ nhất
+
+const TAIL_LEN = 3; // số tin cuối dùng làm "mốc" (3 để ít khớp nhầm khi có nhiều tin lặp)
+const MAX_NEW = 60; // một lần quét tối đa coi là bao nhiêu tin mới (chống khớp nhầm)
+const SETTLE_MS = 800; // đợi Messenger render xong sau khi đổi chat
+const MAX_CATCHUP_STEPS = 40; // số lần cuộn lên tối đa để tìm lại mốc
+
+// ===== LƯU CHỈ "MỐC" XUỐNG Ổ ĐĨA (lọ/đếm KHÔNG lưu, tắt Mess là mất) =====
+const STORE_KEY = "sentify_tails_v1";
+// Không có hạn sử dụng: mốc giữ mãi đến khi xóa extension/dữ liệu trình duyệt
+
+function hasStorage() {
+  return (
+    typeof chrome !== "undefined" && chrome.storage && chrome.storage.local
+  );
+}
+
+function loadStore() {
+  return new Promise((resolve) => {
+    if (!hasStorage()) return resolve();
+    try {
+      chrome.storage.local.get(STORE_KEY, (res) => {
+        const saved = (res && res[STORE_KEY]) || {};
+        for (const id in saved) {
+          const s = saved[id];
+          if (s && Array.isArray(s.tail) && s.tail.length) {
+            chatMemory[id] = {
+              partnerName: s.partnerName,
+              tail: s.tail.slice(-TAIL_LEN), // mốc được giữ
+              jar: [], // lọ MỚI, rỗng
+              count: 0, // đếm lại từ 0
+            };
+          }
+        }
+        resolve();
+      });
+    } catch (e) {
+      resolve();
+    }
+  });
+}
+const storeReady = loadStore();
+
+let saveTimer = null;
+let lastSaved = "";
+function saveStore() {
+  if (!hasStorage()) return;
+  clearTimeout(saveTimer);
+  saveTimer = setTimeout(flushStore, 500);
+}
+function flushStore() {
+  if (!hasStorage()) return;
+  try {
+    const out = {};
+    for (const id in chatMemory) {
+      const m = chatMemory[id];
+      if (!m || !Array.isArray(m.tail) || !m.tail.length) continue;
+      out[id] = {
+        partnerName: m.partnerName,
+        tail: m.tail,
+      }; // KHÔNG lưu jar / count
+    }
+    const json = JSON.stringify(out);
+    if (json === lastSaved) return; // mốc không đổi thì khỏi ghi lại
+    lastSaved = json;
+    chrome.storage.local.set({ [STORE_KEY]: out });
+  } catch (e) {}
+}
+window.addEventListener("pagehide", flushStore); // lưu mốc ngay khi đóng tab
+
+// Mới tải trang: đợi Messenger render đủ rồi mới quét
+settleUntil = Date.now() + 1500;
 
 function getPartnerName() {
   const nameElement = document.querySelector(
@@ -26,7 +137,7 @@ function getPartnerName() {
   return null;
 }
 
-// ----- Hàm phụ: so tên & tìm tin mới -----
+// ----- Hàm phụ: so tên -----
 function normName(s) {
   return String(s || "")
     .toLowerCase()
@@ -43,37 +154,8 @@ function countNameClusters(names) {
   for (const n of names) if (!reps.some((r) => sameName(r, n))) reps.push(n);
   return reps.length;
 }
-// So danh sách tin lần quét trước (prev) với lần này (cur), trả về vị trí bắt đầu của tin MỚI trong cur.
-// Trả về -1 nếu danh sách đổi quá nhiều (đổi chat, tải lại...) -> đặt lại mốc.
-function findNewStart(prev, cur) {
-  // 1. prev nằm nguyên khối trong cur (tin mới nối ở cuối, hoặc lịch sử cũ được nạp thêm ở đầu)
-  for (let j = 0; j + prev.length <= cur.length; j++) {
-    let ok = true;
-    for (let i = 0; i < prev.length; i++) {
-      if (cur[j + i] !== prev[i]) {
-        ok = false;
-        break;
-      }
-    }
-    if (ok) return j + prev.length;
-  }
-  // 2. Messenger gỡ bớt tin cũ ở đầu danh sách khi cuộn: phần đuôi của prev khớp phần đầu của cur
-  for (let k = 1; prev.length - k >= 2; k++) {
-    const tail = prev.length - k;
-    if (tail > cur.length) continue;
-    let ok = true;
-    for (let i = 0; i < tail; i++) {
-      if (prev[k + i] !== cur[i]) {
-        ok = false;
-        break;
-      }
-    }
-    if (ok) return tail;
-  }
-  return -1;
-}
 
-// 🛑 HÀM KIỂM TRA NHÓM
+// 🛑 HÀM KIỂM TRA NHÓM (GIỮ NGUYÊN)
 //  - Chat 1-1: thẻ <h4> (nhãn tên người gửi) chỉ là tên đối phương (có thể là tên ngắn / biệt danh
 //    giống header) hoặc "Bạn đã gửi".
 //  - Nhóm: có <h4> tên một người KHÔNG liên quan tên header, hoặc từ 2 người gửi khác nhau.
@@ -94,11 +176,24 @@ function isGroupChat() {
     if (/\sđã\s/.test(t)) continue; // thông báo hệ thống
 
     // Tên lạ, không liên quan tên trên header -> NHÓM
-    if (!sameName(t, headerName)) return true;
+    if (!sameName(t, headerName)) {
+      diag.reason =
+        'thẻ <h4> = "' +
+        t.slice(0, 40) +
+        '" không khớp header "' +
+        headerName +
+        '"';
+      return true;
+    }
     senders.push(t);
   }
   // Có từ 2 người gửi khác nhau -> NHÓM
-  if (new Set(senders).size > 1) return true;
+  if (new Set(senders).size > 1) {
+    diag.reason =
+      "nhiều người gửi (h4): " +
+      Array.from(new Set(senders)).slice(0, 4).join(" | ");
+    return true;
+  }
 
   // 2. Chốt chặn phụ: avatar có từ 2 người khác nhau -> NHÓM
   const avatarNames = [];
@@ -126,7 +221,17 @@ function isGroupChat() {
     if (ignoreAlts.some((w) => lowerAlt.includes(w))) continue;
     avatarNames.push(lowerAlt);
   }
-  return countNameClusters(avatarNames) > 1;
+  if (countNameClusters(avatarNames) > 1) {
+    diag.reason =
+      "avatar alt: " + Array.from(new Set(avatarNames)).slice(0, 4).join(" | ");
+    return true;
+  }
+
+  diag.reason =
+    "chat 1-1 (h4: " +
+    (Array.from(new Set(senders)).join(", ") || "không có") +
+    ")";
+  return false;
 }
 
 function detectIsSelf(element) {
@@ -153,20 +258,41 @@ function sendJarToBackground(partnerName, jar) {
     })),
   };
 
+  diag.sent++;
+  diag.jarText = jar
+    .slice(-5)
+    .map((m) => (m.isSelf ? "A: " : "B: ") + m.text.slice(0, 40))
+    .join("\n");
+  diag.resp = "đang chờ background/Gemini...";
+  diag.err = "";
+  renderDiag();
   try {
     chrome.runtime.sendMessage(
       { type: "SENTIFY_MESSAGE", payload },
       (response) => {
-        // Đọc lastError để Chrome không báo "Unchecked runtime.lastError"
-        if (chrome.runtime.lastError) return;
-        // Nếu có kết quả AI và là cảnh báo (alert_type > 0), tiến hành vẽ Overlay
-        if (
-          response &&
-          response.ok &&
-          response.data &&
-          response.data.ai_result
-        ) {
+        if (chrome.runtime.lastError) {
+          diag.err = "sendMessage: " + chrome.runtime.lastError.message;
+          diag.resp = "KHÔNG nhận được phản hồi";
+          renderDiag();
+          return;
+        }
+        if (!response) {
+          diag.resp = "background trả về rỗng";
+        } else if (!response.ok) {
+          diag.resp = "background báo lỗi";
+          diag.err = String(response.error);
+        } else if (!response.data || !response.data.ai_result) {
+          diag.resp =
+            "ai_result = null (Gemini lỗi hoặc không có tin của đối phương) -> xem console service worker";
+        } else {
           const aiData = response.data.ai_result;
+          diag.advice = String(aiData.advice_text || "(trống)").slice(0, 150);
+          diag.resp =
+            "Gemini OK, alert_type = " +
+            aiData.alert_type +
+            (aiData.alert_type > 0
+              ? " -> hiện popup"
+              : " -> bình thường, KHÔNG hiện popup");
           if (aiData.alert_type > 0) {
             showSentifyOverlay(
               aiData.alert_type,
@@ -175,24 +301,45 @@ function sendJarToBackground(partnerName, jar) {
             );
           }
         }
+        renderDiag();
       },
     );
   } catch (e) {
-    // Extension vừa được reload -> tab này cần F5. Bỏ qua im lặng.
+    diag.err =
+      "sendMessage ném lỗi: " +
+      e.message +
+      " (thường do reload extension mà chưa F5 trang)";
+    renderDiag();
   }
 }
 
-function scanMessages() {
-  const mainChat = document.querySelector('div[role="main"]');
-  if (!mainChat) return;
+function getScroller() {
+  const main = document.querySelector('div[role="main"]');
+  if (!main) return null;
+  let best = null;
+  for (const el of main.querySelectorAll("div")) {
+    if (el.scrollHeight <= el.clientHeight + 50) continue;
+    const oy = getComputedStyle(el).overflowY;
+    if (oy !== "auto" && oy !== "scroll") continue;
+    if (
+      !best ||
+      el.clientHeight * el.clientWidth > best.clientHeight * best.clientWidth
+    )
+      best = el;
+  }
+  return best;
+}
 
-  const chatId = location.pathname;
-  const currentUIName = getPartnerName();
-  if (!currentUIName) return;
+function isAtBottom() {
+  const s = getScroller();
+  if (!s) return true;
+  return s.scrollHeight - s.scrollTop - s.clientHeight < 150;
+}
 
-  // 🛑 CHẶN GROUP CHAT
-  if (isGroupChat()) return;
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
+// ===== Đọc các tin đang có trong DOM (theo đúng thứ tự trên màn hình) =====
+function readVisible(mainChat) {
   const elements = Array.from(mainChat.querySelectorAll('div[dir="auto"]'));
   const validElements = [];
 
@@ -222,63 +369,286 @@ function scanMessages() {
       });
     }
   });
+  return validElements;
+}
 
-  if (validElements.length === 0) return;
+// ===== Tìm vị trí tin MỚI dựa vào "mốc đuôi" =====
+// Trả về chỉ số bắt đầu của tin mới trong curSigs; curSigs.length = không có tin mới; -1 = không thấy mốc.
+function findBlockStarts(block, cur) {
+  const res = [];
+  for (let j = 0; j + block.length <= cur.length; j++) {
+    let ok = true;
+    for (let i = 0; i < block.length; i++) {
+      if (cur[j + i] !== block[i]) {
+        ok = false;
+        break;
+      }
+    }
+    if (ok) res.push(j);
+  }
+  return res;
+}
+function locateNew(tail, cur) {
+  if (!tail || tail.length === 0) return -1;
+  // Thử mốc đầy đủ trước, rồi mốc ngắn dần (phòng khi tin cuối bị thu hồi/xóa)
+  for (let e = tail.length; e >= 1; e--) {
+    const block = tail.slice(
+      Math.max(0, e - 3 > 0 && e !== tail.length ? e - 3 : 0),
+      e,
+    );
+    if (tail.length > 1 && block.length < 2) continue;
+    const starts = findBlockStarts(block, cur);
+    if (starts.length === 0) continue;
+    // Mốc là tin cuối đã thấy => lấy vị trí khớp MUỘN NHẤT (gần đáy nhất).
+    // Chọn sớm nhất sẽ làm cả đống tin cũ lặp ("Hú", "Bạn ơi"...) bị đếm thành tin mới.
+    return starts[starts.length - 1] + block.length;
+  }
+  return -1;
+}
 
-  // Lần đầu thấy chat này: chỉ ghi mốc, chưa tính tin nào là mới
-  if (!chatMemory[chatId]) {
-    chatMemory[chatId] = {
-      partnerName: currentUIName,
-      messages: validElements.map((v) => v.sig),
-      jar: [], // lọ chứa tin
-      count: 0, // đếm số tin mới từ lần gửi trước
-    };
+// Ghép đoạn cũ (older, ở trên) với đoạn mới (newer, ở dưới) dựa vào phần giao nhau
+function mergeUp(older, newer) {
+  const max = Math.min(older.length, newer.length);
+  for (let k = max; k >= 1; k--) {
+    let ok = true;
+    for (let i = 0; i < k; i++) {
+      if (older[older.length - k + i].sig !== newer[i].sig) {
+        ok = false;
+        break;
+      }
+    }
+    if (ok) return older.concat(newer.slice(k));
+  }
+  return older.concat(newer);
+}
+
+// Mốc không còn trong DOM (tin về quá nhiều) -> cuộn ngược lên tìm lại, ghép các đoạn, rồi cuộn về đáy
+async function catchUp(chatId, tail, bottomList) {
+  let merged = bottomList.slice();
+  let lastHeight = -1;
+  let stuck = 0;
+  try {
+    for (let step = 0; step < MAX_CATCHUP_STEPS; step++) {
+      if (location.pathname !== chatId) return null; // đã đổi chat -> bỏ
+      const s = getScroller();
+      const main = document.querySelector('div[role="main"]');
+      if (!s || !main) break;
+
+      s.scrollTop = Math.max(0, s.scrollTop - s.clientHeight * 0.6);
+      diag.stage = "🔎 Đang tìm lại tin bị lỡ (bước " + (step + 1) + ")";
+      renderDiag();
+      await sleep(400);
+
+      merged = mergeUp(readVisible(main), merged);
+      if (
+        locateNew(
+          tail,
+          merged.map((m) => m.sig),
+        ) !== -1
+      )
+        break;
+
+      if (s.scrollTop <= 0) {
+        // đã chạm đỉnh: chờ Messenger nạp thêm lịch sử, nếu không đổi thì dừng
+        if (s.scrollHeight === lastHeight) stuck++;
+        else stuck = 0;
+        lastHeight = s.scrollHeight;
+        if (stuck >= 2) break;
+      }
+    }
+  } finally {
+    const s2 = getScroller();
+    if (s2) s2.scrollTop = s2.scrollHeight;
+    await sleep(250);
+  }
+  return location.pathname === chatId ? merged : null;
+}
+
+// ===== Xử lý một tin mới (logic lọ giữ nguyên) =====
+function pushToJar(mem, msg) {
+  mem.jar.push({
+    text: msg.text,
+    isSelf: msg.isSelf,
+    time: new Date().toLocaleTimeString("vi-VN", {
+      hour: "2-digit",
+      minute: "2-digit",
+      second: "2-digit",
+    }),
+  });
+  mem.count++;
+  diag.count = mem.count;
+  diag.stage = "✓ Phát hiện tin mới: " + msg.text.slice(0, 25);
+
+  // đủ BATCH_SIZE tin -> gửi NGUYÊN LỌ, reset đếm về 0
+  if (mem.count >= BATCH_SIZE) {
+    sendJarToBackground(mem.partnerName, mem.jar);
+    mem.count = 0;
+    diag.count = 0;
+  }
+
+  // lọ chạm 15 -> xóa 2 tin trên cùng
+  if (mem.jar.length >= JAR_MAX) {
+    mem.jar.splice(0, JAR_REMOVE);
+  }
+}
+
+// ===== Quét chính =====
+let scanning = false;
+let rescan = false;
+let scanTimer = null;
+
+function checkUrlChange() {
+  if (location.href !== currentUrl) {
+    currentUrl = location.href;
+    settleUntil = Date.now() + SETTLE_MS; // chờ chat mới render xong mới quét
+  }
+}
+
+function scheduleScan(delay = 250) {
+  checkUrlChange();
+  if (scanTimer) return;
+  scanTimer = setTimeout(() => {
+    scanTimer = null;
+    scanMessages();
+  }, delay);
+}
+
+async function scanMessages() {
+  if (scanning) {
+    rescan = true;
+    return;
+  }
+  scanning = true;
+  try {
+    await scanOnce();
+  } catch (e) {
+    diag.err = "scan: " + e.message;
+  } finally {
+    scanning = false;
+    saveStore();
+    renderDiag();
+    if (rescan) {
+      rescan = false;
+      scheduleScan(300);
+    }
+  }
+}
+
+async function scanOnce() {
+  await storeReady; // đợi nạp mốc cũ xong mới quét
+  const mainChat = document.querySelector('div[role="main"]');
+  if (!mainChat) {
+    diag.stage = "✗ Không thấy div[role=main] (giao diện Messenger khác)";
+    return;
+  }
+
+  checkUrlChange();
+  const wait = settleUntil - Date.now();
+  if (wait > 0) {
+    diag.stage = "⏳ Đang đợi chat tải xong";
+    scheduleScan(wait + 50);
+    return;
+  }
+
+  const chatId = location.pathname;
+  const currentUIName = getPartnerName();
+  diag.name = currentUIName;
+  diag.count = chatMemory[chatId] ? chatMemory[chatId].count : "chưa có mốc";
+
+  if (!currentUIName) {
+    diag.stage = "✗ Không đọc được tên đối phương (selector tên sai)";
+    return;
+  }
+
+  // 🛑 CHẶN GROUP CHAT (GIỮ NGUYÊN)
+  const _g = isGroupChat();
+  diag.group = _g;
+  if (_g && !FORCE_ALLOW_GROUP) {
+    diag.stage = "✗ Bị nhận là CHAT NHÓM nên bỏ qua";
+    return;
+  }
+
+  const visible = readVisible(mainChat);
+  diag.elems = visible.length;
+  if (visible.length === 0) {
+    diag.stage =
+      "✗ Không thấy tin nhắn nào (selector div[dir=auto] không khớp)";
     return;
   }
 
   const mem = chatMemory[chatId];
-  const curSigs = validElements.map((v) => v.sig);
-  const startIdx = findNewStart(mem.messages, curSigs);
-  mem.messages = curSigs; // luôn lưu ảnh chụp mới nhất làm mốc
+
+  // Cuộn lên xem lịch sử: KHÔNG đếm, KHÔNG đổi mốc (testcase 1)
+  if (!isAtBottom()) {
+    diag.stage = "⏸ Đang xem tin cũ (không ở đáy), không đếm";
+    return;
+  }
+
+  const tailOf = (list) => list.slice(-TAIL_LEN).map((m) => m.sig);
+
+  // Lần đầu thấy chat này: ghi mốc (đang ở đáy nên đuôi là tin mới nhất thật sự)
+  if (!mem) {
+    chatMemory[chatId] = {
+      partnerName: currentUIName,
+      tail: tailOf(visible),
+      jar: [],
+      count: 0,
+    };
+    diag.count = 0;
+    diag.stage =
+      "✓ Đã ghi mốc " + visible.length + " tin. Hãy nhắn thêm tin MỚI để test";
+    return;
+  }
+
   if (currentUIName !== "Đối Phương") mem.partnerName = currentUIName;
 
-  // Danh sách đổi quá nhiều (đổi chat / nạp lại) -> chỉ đặt lại mốc
-  if (startIdx === -1) return;
+  let list = visible;
+  let idx = locateNew(
+    mem.tail,
+    list.map((m) => m.sig),
+  );
 
-  const newMessages = validElements.slice(startIdx);
+  // Mốc không còn trong DOM (đổi chat / tab ẩn / tắt màn hình, tin về nhiều) -> cuộn lên tìm lại
+  if (idx === -1) {
+    const full = await catchUp(chatId, mem.tail, list);
+    if (!full) return; // đã đổi chat giữa chừng, lần sau quét lại
+    list = full;
+    idx = locateNew(
+      mem.tail,
+      list.map((m) => m.sig),
+    );
+  }
 
-  newMessages.forEach((msg) => {
-    // bỏ tin vào lọ, mỗi tin +1
-    mem.jar.push({
-      text: msg.text,
-      isSelf: msg.isSelf,
-      time: new Date().toLocaleTimeString("vi-VN", {
-        hour: "2-digit",
-        minute: "2-digit",
-        second: "2-digit",
-      }),
-    });
-    mem.count++;
+  if (idx === -1) {
+    // Hết cách tìm mốc: đặt lại mốc từ đáy hiện tại
+    const fresh = readVisible(
+      document.querySelector('div[role="main"]') || mainChat,
+    );
+    mem.tail = tailOf(fresh.length ? fresh : list);
+    diag.stage = "⚠ Không tìm lại được mốc, đặt lại mốc";
+    return;
+  }
 
-    // đủ BATCH_SIZE tin -> gửi NGUYÊN LỌ, reset đếm về 0
-    if (mem.count >= BATCH_SIZE) {
-      sendJarToBackground(mem.partnerName, mem.jar);
-      mem.count = 0;
-    }
+  const newMessages = list.slice(idx);
+  mem.tail = tailOf(list); // cập nhật mốc = tin cuối cùng đã xử lý
 
-    // lọ chạm 15 -> xóa 2 tin trên cùng
-    if (mem.jar.length >= JAR_MAX) {
-      mem.jar.splice(0, JAR_REMOVE);
-    }
-  });
+  if (newMessages.length === 0) {
+    diag.stage = "✓ Đang theo dõi, chưa có tin mới";
+    return;
+  }
+
+  // Đưa vào lọ ĐÚNG THỨ TỰ
+  newMessages.forEach((msg) => pushToJar(mem, msg));
 }
 
-const observer = new MutationObserver(() => {
-  if (location.href !== currentUrl) {
-    currentUrl = location.href;
-  }
-  scanMessages();
+// ===== Kích hoạt quét =====
+const observer = new MutationObserver((muts) => {
+  const d = document.getElementById("sentify-diag");
+  if (d && muts.every((m) => d.contains(m.target))) return; // bỏ qua thay đổi do bảng chẩn đoán
+  scheduleScan(250);
 });
+
+renderDiag();
 
 observer.observe(document.body, {
   childList: true,
@@ -286,265 +656,22 @@ observer.observe(document.body, {
   characterData: true,
 });
 
-function showSentifyOverlay(alert_type, advice_text, suggestions) {
-  // Loại 0 => không hiển thị. Đã có popup => bỏ qua
-  if (alert_type === 0) return;
-  if (document.getElementById("sentify-overlay-wrapper")) return;
+// Tab ẩn / tắt màn hình / quay lại tab: quét bù ngay
+document.addEventListener("visibilitychange", () => scheduleScan(300));
+window.addEventListener("focus", () => scheduleScan(300));
+// Chốt an toàn: quét định kỳ (đổi URL không phải lúc nào cũng gây mutation)
+setInterval(() => scheduleScan(0), 2000);
 
-  // ---- Thông số màu / tiêu đề (y hệt Popup.py) ----
-  let alertTitle, alertColor, iconColor;
-  if (alert_type === 1) {
-    alertTitle = "CẢNH BÁO: ĐỐI PHƯƠNG CÓ NGUY CƠ LỪA ĐẢO !!!";
-    alertColor = "#DB1C1C";
-    iconColor = "#EF4444";
-  } else if (alert_type === 2) {
-    alertTitle = "PHÂN TÍCH: ĐỐI PHƯƠNG ĐANG NỔI GIẬN";
-    alertColor = "#FF8800";
-    iconColor = alertColor;
-  } else if (alert_type === 3) {
-    alertTitle = "PHÂN TÍCH: ĐỐI PHƯƠNG ĐANG BUỒN BÃ";
-    alertColor = "#FFE664";
-    iconColor = alertColor;
-  } else {
-    alertTitle = "THÔNG BÁO HỆ THỐNG";
-    alertColor = "#2ECC71";
-    iconColor = alertColor;
-  }
-
-  // Escape HTML (giống html.escape trong Python)
-  const esc = (s) =>
-    String(s ?? "")
-      .replace(/&/g, "&amp;")
-      .replace(/</g, "&lt;")
-      .replace(/>/g, "&gt;")
-      .replace(/"/g, "&quot;")
-      .replace(/'/g, "&#39;");
-
-  const safeAdvice = esc(advice_text).replace(/\n/g, "<br>");
-  const suggList = (suggestions || []).filter(Boolean).slice(0, 3);
-  const suggestionsHTML = suggList
-    .map((t, i) => `<button class="sugg" data-index="${i}">${esc(t)}</button>`)
-    .join("");
-
-  // ---- Host + Shadow DOM (tránh CSS của Facebook/Messenger/Zalo ghi đè) ----
-  const wrapper = document.createElement("div");
-  wrapper.id = "sentify-overlay-wrapper";
-  wrapper.style.cssText =
-    "position:fixed;top:0;left:0;width:100vw;height:100vh;z-index:2147483647;";
-  const root = wrapper.attachShadow({ mode: "open" });
-
-  root.innerHTML = `
-    <style>
-      :host { all: initial; }
-      * { box-sizing: border-box; font-family: 'Inter','Segoe UI',Arial,sans-serif; }
-
-      .stage {
-        position: fixed; inset: 0; background: rgba(0,0,0,0.4);
-        display: flex; justify-content: center; align-items: center;
-      }
-
-      /* Cửa sổ Qt là 560x780 nhưng có margin 10px => khung vàng thực tế 540x760 */
-      .card {
-        width: 540px; height: 760px; flex: none;
-        background: #FFF08D; border-radius: 30px; padding: 10px;
-        box-shadow: 0 10px 40px rgba(0,0,0,0.35);
-        transform-origin: center center;
-      }
-      .inner {
-        width: 100%; height: 100%;
-        background: linear-gradient(180deg, #FFFFFF 0%, #FFFFFF 25%, #B6C3CD 100%);
-        border-radius: 20px; overflow: hidden;
-        display: flex; flex-direction: column;
-      }
-
-      /* ---------- Header ---------- */
-      .header {
-        position: relative; height: 140px; flex: none;
-        padding: 14px 20px 12px 20px;
-        display: flex; flex-direction: column; align-items: center; gap: 4px;
-      }
-      .header-bg { position: absolute; inset: 0; width: 100%; height: 100%; }
-      .title-svg { position: relative; width: 100%; height: 66px; flex: none; overflow: visible; }
-      .sub {
-        position: relative; margin: 0; color: #fff;
-        font-size: 18px; font-weight: 700; text-align: center;
-      }
-      .close {
-        position: absolute; top: 12px; right: 6px; width: 34px; height: 34px;
-        background: #fff; color: #E8553A; border: none; border-radius: 17px;
-        font-weight: 700; font-size: 17px; cursor: pointer; padding: 0;
-        display: flex; justify-content: center; align-items: center;
-      }
-      .close:hover { background: #FADBD8; }
-
-      /* ---------- Body ---------- */
-      .body {
-        flex: 1; min-height: 0; overflow-y: auto;
-        padding: 18px 24px 22px 24px;
-        display: flex; flex-direction: column; gap: 12px;
-      }
-      .alert-row { display: flex; align-items: center; gap: 10px; flex: none; }
-      .icon {
-        width: 28px; height: 28px; border-radius: 14px; flex: none;
-        color: #fff; font-size: 17px; font-weight: 700;
-        display: flex; justify-content: center; align-items: center;
-      }
-      .alert-title { font-size: 16px; font-weight: 700; }
-
-      /* line-height 28px = 140% của line-spacing Qt => đúng khoảng dòng trong popup Python */
-      .advice {
-        margin: 0; flex: 1 0 auto;
-        color: #5C6B8A; font-size: 15px; line-height: 28px; text-align: justify;
-      }
-
-      .suggest-label {
-        flex: none; height: 46px; margin-top: 6px; padding-left: 20px;
-        display: flex; align-items: center;
-        background: linear-gradient(90deg, #EE6535 0%, #D63A33 100%);
-        color: #fff; border-radius: 12px; font-weight: 700; font-size: 13px;
-      }
-
-      .sugg {
-        flex: none; width: 100%; height: 46px;
-        display: flex; align-items: center; text-align: left;
-        padding: 0 16px 0 20px; line-height: 1.25;
-        background: #7FC1CC; color: #fff; border: none; border-radius: 12px;
-        font-size: 13px; font-weight: 700; cursor: pointer;
-      }
-      .sugg:hover { background: #66B2BF; }
-      .sugg.active { background: #038A99; }
-
-      .action { display: flex; justify-content: flex-end; flex: none; }
-      .use {
-        width: 140px; height: 40px; background: #6FB9C9; color: #fff;
-        border: none; border-radius: 10px; font-weight: 700; font-size: 14px;
-        cursor: pointer;
-      }
-      .use:disabled { background: #6FB9C9; }
-      .use:not(:disabled):hover { background: #4FA9BB; }
-      .use.active { background: #038A99; }
-      .use.active:hover { background: #027583; }
-    </style>
-
-    <div class="stage">
-      <div class="card" id="card">
-        <div class="inner">
-
-          <div class="header">
-            <!-- Gradient dùng objectBoundingBox y hệt qlineargradient(x1:0,y1:0,x2:1,y2:0.4) -->
-            <svg class="header-bg" xmlns="http://www.w3.org/2000/svg">
-              <defs>
-                <linearGradient id="hg" x1="0" y1="0" x2="1" y2="0.4">
-                  <stop offset="0" stop-color="#C42320"/>
-                  <stop offset="1" stop-color="#EE6535"/>
-                </linearGradient>
-              </defs>
-              <rect width="100%" height="100%" fill="url(#hg)"/>
-            </svg>
-
-            <!-- Chữ SENTIFY: bóng đổ lệch 4px + viền trắng 5px bo tròn + chữ xanh (giống paintEvent) -->
-            <svg class="title-svg" xmlns="http://www.w3.org/2000/svg">
-              <text x="50%" y="56" text-anchor="middle"
-                    font-family="'Arial Black','Arial',sans-serif" font-weight="900" font-size="48"
-                    fill="rgba(70,10,10,0.59)">SENTIFY</text>
-              <text x="50%" y="52" text-anchor="middle"
-                    font-family="'Arial Black','Arial',sans-serif" font-weight="900" font-size="48"
-                    fill="#0FA3B8" stroke="#FFFFFF" stroke-width="5"
-                    stroke-linejoin="round" stroke-linecap="round"
-                    paint-order="stroke fill">SENTIFY</text>
-            </svg>
-
-            <p class="sub">Hệ thống giám sát an toàn và phân tích cảm xúc</p>
-            <button class="close" id="close-btn">✕</button>
-          </div>
-
-          <div class="body">
-            <div class="alert-row">
-              <div class="icon" style="background:${iconColor}">!</div>
-              <div class="alert-title" style="color:${alertColor}">${alertTitle}</div>
-            </div>
-
-            <p class="advice">${safeAdvice}</p>
-
-            <div class="suggest-label">Bạn có thể tham khảo 3 gợi ý dưới đây để phản hồi đối phương :</div>
-            ${suggestionsHTML}
-
-            <div class="action">
-              <button class="use" id="use-btn" disabled>Dùng gợi ý này</button>
-            </div>
-          </div>
-
-        </div>
-      </div>
-    </div>
-  `;
-
-  document.body.appendChild(wrapper);
-
-  // ---- Tự thu nhỏ theo tỉ lệ nếu màn hình nhỏ (giữ nguyên bố cục cân đối) ----
-  const card = root.getElementById("card");
-  const fit = () => {
-    const s = Math.min(
-      0.8,
-      (window.innerHeight * 0.96) / 760,
-      (window.innerWidth * 0.96) / 540,
-    );
-    card.style.transform = `scale(${s})`;
-  };
-  fit();
-  window.addEventListener("resize", fit);
-  const cleanup = () => {
-    window.removeEventListener("resize", fit);
-    wrapper.remove();
-  };
-
-  // ---- Logic: chọn 1 gợi ý (exclusive) + copy ----
-  let selectedText = "";
-  const closeBtn = root.getElementById("close-btn");
-  const useBtn = root.getElementById("use-btn");
-  const suggBtns = root.querySelectorAll(".sugg");
-
-  closeBtn.addEventListener("click", cleanup);
-
-  suggBtns.forEach((btn) => {
-    btn.addEventListener("click", () => {
-      suggBtns.forEach((b) => b.classList.remove("active"));
-      btn.classList.add("active");
-      selectedText = suggList[Number(btn.dataset.index)];
-      useBtn.disabled = false;
-      useBtn.classList.add("active");
-    });
-  });
-
-  const fallbackCopy = (text) => {
-    const ta = document.createElement("textarea");
-    ta.value = text;
-    ta.style.cssText = "position:fixed;opacity:0;";
-    document.body.appendChild(ta);
-    ta.select();
-    try {
-      document.execCommand("copy");
-    } catch (e) {}
-    ta.remove();
-  };
-
-  useBtn.addEventListener("click", () => {
-    if (!selectedText) return;
-    const done = () => {
-      console.log("Đã copy: " + selectedText);
-      cleanup();
-    };
-    if (navigator.clipboard && navigator.clipboard.writeText) {
-      navigator.clipboard
-        .writeText(selectedText)
-        .then(done)
-        .catch(() => {
-          fallbackCopy(selectedText);
-          done();
-        });
-    } else {
-      fallbackCopy(selectedText);
-      done();
-    }
-  });
-}
+// // ===== TEST TẠM - xem xong thì XÓA =====
+// setTimeout(() => {
+//   showSentifyOverlay(
+//     1,
+//     "Bạn ơi việc một người thân quen nhờ chuyển tiền hộ tồn tại nguy cơ người đó đã bị hack acc nhé, hãy gọi điện số trực tiếp xác minh với người đó cho dù có thân thiết đến nhường nào đi nữa, nếu vẫn chưa thấy mặt, nghe giọng đừng bao giờ chuyển tiền, hãy dừng lại vài giây suy nghĩ.\nHãy nhớ: Chuyển tiền đi thì dễ, lấy lại được mới khó.",
+//     [
+//       "Mình muốn gọi điện để xác minh nhé",
+//       "Bạn ơi mình hết tiền rồi không chuyển được",
+//       "Đợi mình 20 phút nữa được không ?",
+//     ],
+//   );
+// }, 2000);
+// // ===== HẾT TEST =====
