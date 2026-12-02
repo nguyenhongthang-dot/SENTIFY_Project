@@ -2,8 +2,33 @@
 // Giao diện (CSS) nằm ở overlay.css, logic quét tin nhắn nằm ở content.js.
 
 // ===== Tạm dừng gửi AI sau khi tick "Không hiện cảnh báo trong vòng 1 tiếng" =====
-const SNOOZE_MS = 60 * 1000; // 1 tiếng
+const SNOOZE_MS = 60 * 1000; // 1 tiếng (nhớ đổi lại nếu đang để 60 * 1000 để test)
+const SNOOZE_KEY = "sentifySnoozeUntil";
 let sentifySnoozeUntil = 0; // mốc thời gian (ms) hết tạm dừng
+
+// Nạp mốc đã lưu khi trang vừa mở / F5 / mở lại tab
+try {
+  chrome.storage.local.get(SNOOZE_KEY, (res) => {
+    if (chrome.runtime.lastError) return;
+    sentifySnoozeUntil = Number(res && res[SNOOZE_KEY]) || 0;
+  });
+  // Đồng bộ giữa các tab Messenger đang mở + khi background xóa mốc lúc reload
+  chrome.storage.onChanged.addListener((changes, area) => {
+    if (area === "local" && changes[SNOOZE_KEY]) {
+      sentifySnoozeUntil = Number(changes[SNOOZE_KEY].newValue) || 0;
+    }
+  });
+} catch (e) {
+  // Extension vừa reload -> tab này cần F5
+}
+
+function setSentifySnooze() {
+  sentifySnoozeUntil = Date.now() + SNOOZE_MS;
+  try {
+    chrome.storage.local.set({ [SNOOZE_KEY]: sentifySnoozeUntil });
+  } catch (e) {}
+}
+
 function isSentifySnoozed() {
   return Date.now() < sentifySnoozeUntil;
 }
@@ -174,7 +199,7 @@ function renderSentifyOverlay(alert_type, advice_text, suggestions) {
   window.addEventListener("resize", fit);
   let snoozeChecked = false;
   const cleanup = () => {
-    if (snoozeChecked) sentifySnoozeUntil = Date.now() + SNOOZE_MS; // ← THÊM
+    if (snoozeChecked) setSentifySnooze(); // ← THÊM
     window.removeEventListener("resize", fit);
     wrapper.remove();
   };
