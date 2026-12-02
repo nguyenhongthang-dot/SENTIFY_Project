@@ -1,7 +1,35 @@
 // Popup cảnh báo Sentify: chỉ dựng HTML + xử lý thao tác nút.
 // Giao diện (CSS) nằm ở overlay.css, logic quét tin nhắn nằm ở content.js.
 
-function showSentifyOverlay(alert_type, advice_text, suggestions) {
+// Phát âm thanh trước khi hiện popup
+function playPopupSound() {
+  try {
+    const audio = new Audio(chrome.runtime.getURL("popupsound.wav"));
+    audio.volume = 1.0; // 0.0 -> 1.0
+    audio
+      .play()
+      .catch((e) => console.warn("SENTIFY: không phát được âm thanh:", e));
+  } catch (e) {
+    console.warn("SENTIFY: lỗi âm thanh:", e);
+  }
+}
+
+let sentifyOverlayPending = false;
+
+// Phát âm thanh -> chờ 1 giây -> mới hiện popup
+async function showSentifyOverlay(alert_type, advice_text, suggestions) {
+  if (alert_type === 0 || sentifyOverlayPending) return;
+  if (document.getElementById("sentify-overlay-wrapper")) return;
+
+  sentifyOverlayPending = true;
+  playPopupSound();
+  await new Promise((r) => setTimeout(r, 1000)); // chờ 1 giây
+  sentifyOverlayPending = false;
+
+  renderSentifyOverlay(alert_type, advice_text, suggestions);
+}
+
+function renderSentifyOverlay(alert_type, advice_text, suggestions) {
   // Loại 0 => không hiển thị. Đã có popup => bỏ qua
   if (alert_type === 0) return;
   if (document.getElementById("sentify-overlay-wrapper")) return;
@@ -109,6 +137,7 @@ function showSentifyOverlay(alert_type, advice_text, suggestions) {
   const cssLink = root.querySelector('link[rel="stylesheet"]');
   const reveal = () => {
     wrapper.style.visibility = "visible";
+    root.querySelector(".stage").classList.add("show"); // ← THÊM: bắt đầu hiệu ứng hiện
   };
   cssLink.addEventListener("load", reveal);
   cssLink.addEventListener("error", reveal);
@@ -211,12 +240,14 @@ function showCopiedToast() {
     <link rel="stylesheet" href="${chrome.runtime.getURL("overlay.css")}">
     <div class="toast-stage">
       <div class="toast">
-        <svg class="toast-icon" viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg">
-          <circle cx="12" cy="12" r="10.4" stroke="#026671" stroke-width="1.5"/>
-          <path d="M7 12.6l3.6 3.6 6.6-7.6" stroke="#026671" stroke-width="1.7"
-                stroke-linecap="round" stroke-linejoin="round"/>
-        </svg>
-        <div class="toast-text">Đã sao chép gợi ý</div>
+        <div class="toast-inner">
+          <svg class="toast-icon" viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg">
+            <circle cx="12" cy="12" r="11" fill="#03A0B2"/>
+            <path d="M7 12.6l3.6 3.6 6.6-7.6" stroke="#FFFFFF" stroke-width="2"
+                  stroke-linecap="round" stroke-linejoin="round"/>
+          </svg>
+          <div class="toast-text">Đã sao chép gợi ý</div>
+        </div>
       </div>
     </div>
   `;

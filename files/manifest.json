@@ -27,7 +27,7 @@
   ],
   "web_accessible_resources": [
     {
-      "resources": ["overlay.css"],
+      "resources": ["overlay.css", "popupsound.wav"],
       "matches": ["*://*.messenger.com/*"]
     }
   ],
