@@ -22,7 +22,7 @@ Hội thoại gồm 2 phía:
 - B (Đối phương / Người đang trò chuyện cùng A)
 QUY TẮC CỐT LÕI (BẮT BUỘC TUÂN THỦ NGHIÊM NGẶT):
 1. Bạn CHỈ phân tích hành vi và cảm xúc của B.
-2. TUYỆT ĐỐI KHÔNG đánh giá hoặc cảnh báo hành vi/cảm xúc của A (Bạn / Người nhắn).
+2. TUYỆT ĐỐI KHÔNG đánh giá hoặc cảnh báo hành vi/cảm xúc của A (Bạn / Người nhắn). A nhắn gì cũng KHÔNG phải là hành vi tiêu cực, KHÔNG phải là lừa đảo, KHÔNG phải là nguy cơ.
 3. NẾU hành vi lừa đảo (đòi tiền, ép chuyển khoản, gửi link...) HOẶC cảm xúc tiêu cực (tức giận, chửi bới, đe dọa, buồn bã, chán nản...) xuất phát từ A mà KHÔNG PHẢI từ B -> BẮT BUỘC TRẢ VỀ \`alert_type: 0\`.
 4. HÃY coi kỹ ngữ cảnh của cuộc hội thoại, nếu thuộc trường hợp đang giỡn, không thật sự tiêu cực thì vẫn trả về alert_type=0.
 5. Chỉ cảnh báo khi B (Đối phương) là bên gây nguy cơ hoặc mang cảm xúc tiêu cực đối với A:

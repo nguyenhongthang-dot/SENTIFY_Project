@@ -237,12 +237,14 @@
     transform: scale(1);
   }
 }
-
 .action {
   display: flex;
-  justify-content: flex-end;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
   flex: none;
 }
+
 .use {
   width: 140px;
   height: 40px;
@@ -272,6 +274,54 @@
 }
 .use.press {
   animation: press 0.3s ease;
+}
+
+/* ---------- Ô tick "Không hiện cảnh báo trong vòng 1 tiếng ?" ---------- */
+.snooze {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  color: #64748b;
+  font-size: 13px;
+  white-space: nowrap;
+  cursor: pointer;
+  user-select: none;
+}
+.snooze-box {
+  width: 22px;
+  height: 22px;
+  flex: none;
+  border-radius: 50%;
+  background: #ffffff;
+  border: 2px solid #b6c3cd;
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  transition:
+    background 0.18s ease,
+    border-color 0.18s ease,
+    transform 0.18s ease;
+}
+.snooze-box svg {
+  width: 14px;
+  height: 14px;
+  opacity: 0;
+  transform: scale(0.5);
+  transition:
+    opacity 0.18s ease,
+    transform 0.18s ease;
+}
+.snooze:hover .snooze-box {
+  transform: scale(1.1);
+}
+.snooze.checked .snooze-box {
+  background: #038998;
+  border-color: #038998;
+}
+.snooze.checked .snooze-box svg {
+  opacity: 1;
+  transform: scale(1);
 }
 
 /* ---------- Thông báo "Đã sao chép gợi ý" ---------- */

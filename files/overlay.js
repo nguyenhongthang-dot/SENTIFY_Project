@@ -1,6 +1,13 @@
 // Popup cảnh báo Sentify: chỉ dựng HTML + xử lý thao tác nút.
 // Giao diện (CSS) nằm ở overlay.css, logic quét tin nhắn nằm ở content.js.
 
+// ===== Tạm dừng gửi AI sau khi tick "Không hiện cảnh báo trong vòng 1 tiếng" =====
+const SNOOZE_MS = 60 * 1000; // 1 tiếng
+let sentifySnoozeUntil = 0; // mốc thời gian (ms) hết tạm dừng
+function isSentifySnoozed() {
+  return Date.now() < sentifySnoozeUntil;
+}
+
 // Phát âm thanh trước khi hiện popup
 function playPopupSound() {
   try {
@@ -18,7 +25,7 @@ let sentifyOverlayPending = false;
 
 // Phát âm thanh -> chờ 1 giây -> mới hiện popup
 async function showSentifyOverlay(alert_type, advice_text, suggestions) {
-  if (alert_type === 0 || sentifyOverlayPending) return;
+  if (alert_type === 0 || sentifyOverlayPending || isSentifySnoozed()) return;
   if (document.getElementById("sentify-overlay-wrapper")) return;
 
   sentifyOverlayPending = true;
@@ -124,6 +131,15 @@ function renderSentifyOverlay(alert_type, advice_text, suggestions) {
             ${suggestionsHTML}
 
             <div class="action">
+              <div class="snooze" id="snooze" role="checkbox" aria-checked="false" tabindex="0">
+                <span>Không hiện cảnh báo trong vòng 1 tiếng ?</span>
+                <span class="snooze-box">
+                  <svg viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg">
+                    <path d="M5 12.6l4.6 4.6L19 7.6" stroke="#FFFFFF" stroke-width="3"
+                          stroke-linecap="round" stroke-linejoin="round"/>
+                  </svg>
+                </span>
+              </div>
               <button class="use" id="use-btn" disabled>Dùng gợi ý này</button>
             </div>
           </div>
@@ -156,7 +172,9 @@ function renderSentifyOverlay(alert_type, advice_text, suggestions) {
   };
   fit();
   window.addEventListener("resize", fit);
+  let snoozeChecked = false;
   const cleanup = () => {
+    if (snoozeChecked) sentifySnoozeUntil = Date.now() + SNOOZE_MS; // ← THÊM
     window.removeEventListener("resize", fit);
     wrapper.remove();
   };
@@ -168,6 +186,20 @@ function renderSentifyOverlay(alert_type, advice_text, suggestions) {
   const suggBtns = root.querySelectorAll(".sugg");
 
   closeBtn.addEventListener("click", cleanup);
+
+  const snoozeEl = root.getElementById("snooze");
+  const toggleSnooze = () => {
+    snoozeChecked = !snoozeChecked;
+    snoozeEl.classList.toggle("checked", snoozeChecked);
+    snoozeEl.setAttribute("aria-checked", String(snoozeChecked));
+  };
+  snoozeEl.addEventListener("click", toggleSnooze);
+  snoozeEl.addEventListener("keydown", (e) => {
+    if (e.key === " " || e.key === "Enter") {
+      e.preventDefault();
+      toggleSnooze();
+    }
+  });
 
   suggBtns.forEach((btn) => {
     btn.addEventListener("click", () => {

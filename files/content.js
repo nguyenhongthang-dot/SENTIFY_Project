@@ -46,7 +46,7 @@ const chatMemory = {};
 let currentUrl = location.href;
 let settleUntil = 0; // (chuyển lên đây để khối lưu mốc bên dưới dùng được)
 
-const BATCH_SIZE = 1; // đủ 5 tin mới thì gửi
+const BATCH_SIZE = 5; // đủ 5 tin mới thì gửi
 const JAR_MAX = 15; // lọ tối đa 15 tin
 const JAR_REMOVE = 2; // đủ 15 thì xóa 2 tin cũ nhất
 
@@ -475,15 +475,22 @@ function pushToJar(mem, msg) {
       second: "2-digit",
     }),
   });
-  mem.count++;
-  diag.count = mem.count;
-  diag.stage = "✓ Phát hiện tin mới: " + msg.text.slice(0, 25);
-
-  // đủ BATCH_SIZE tin -> gửi NGUYÊN LỌ, reset đếm về 0
-  if (mem.count >= BATCH_SIZE) {
-    sendJarToBackground(mem.partnerName, mem.jar);
+  if (isSentifySnoozed()) {
+    // Đang tạm dừng: vẫn bỏ tin vào lọ, nhưng KHÔNG đếm và KHÔNG gửi AI
     mem.count = 0;
     diag.count = 0;
+    diag.stage = "⏸ Đang tạm dừng gửi AI (vẫn lưu tin vào lọ)";
+  } else {
+    mem.count++;
+    diag.count = mem.count;
+    diag.stage = "✓ Phát hiện tin mới: " + msg.text.slice(0, 25);
+
+    // đủ BATCH_SIZE tin -> gửi NGUYÊN LỌ, reset đếm về 0
+    if (mem.count >= BATCH_SIZE) {
+      sendJarToBackground(mem.partnerName, mem.jar);
+      mem.count = 0;
+      diag.count = 0;
+    }
   }
 
   // lọ chạm 15 -> xóa 2 tin trên cùng
@@ -662,16 +669,16 @@ window.addEventListener("focus", () => scheduleScan(300));
 // Chốt an toàn: quét định kỳ (đổi URL không phải lúc nào cũng gây mutation)
 setInterval(() => scheduleScan(0), 2000);
 
-// ===== TEST TẠM - xem xong thì XÓA =====
-setTimeout(() => {
-  showSentifyOverlay(
-    1,
-    "Bạn ơi việc một người thân quen nhờ chuyển tiền hộ tồn tại nguy cơ người đó đã bị hack acc nhé, hãy gọi điện số trực tiếp xác minh với người đó cho dù có thân thiết đến nhường nào đi nữa, nếu vẫn chưa thấy mặt, nghe giọng đừng bao giờ chuyển tiền, hãy dừng lại vài giây suy nghĩ.\nHãy nhớ: Chuyển tiền đi thì dễ, lấy lại được mới khó.",
-    [
-      "Mình muốn gọi điện để xác minh nhé",
-      "Bạn ơi mình hết tiền rồi không chuyển được",
-      "Đợi mình 20 phút nữa được không ?",
-    ],
-  );
-}, 2000);
-// ===== HẾT TEST =====
+// // ===== TEST TẠM - xem xong thì XÓA =====
+// setTimeout(() => {
+//   showSentifyOverlay(
+//     1,
+//     "Bạn ơi việc một người thân quen nhờ chuyển tiền hộ tồn tại nguy cơ người đó đã bị hack acc nhé, hãy gọi điện số trực tiếp xác minh với người đó cho dù có thân thiết đến nhường nào đi nữa, nếu vẫn chưa thấy mặt, nghe giọng đừng bao giờ chuyển tiền, hãy dừng lại vài giây suy nghĩ.\nHãy nhớ: Chuyển tiền đi thì dễ, lấy lại được mới khó.",
+//     [
+//       "Mình muốn gọi điện để xác minh nhé",
+//       "Bạn ơi mình hết tiền rồi không chuyển được",
+//       "Đợi mình 20 phút nữa được không ?",
+//     ],
+//   );
+// }, 2000);
+// // ===== HẾT TEST =====
