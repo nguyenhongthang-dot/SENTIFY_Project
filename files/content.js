@@ -21,7 +21,7 @@ function renderDiag() {
     b = document.createElement("div");
     b.id = "sentify-diag";
     b.style.cssText =
-      "position:fixed;left:8px;bottom:8px;z-index:2147483647;background:#000e;color:#0f0;font:12px/1.5 monospace;padding:8px 12px;border-radius:8px;pointer-events:none;max-width:520px;white-space:pre-wrap";
+      "position:fixed;left:8px;bottom:8px;z-index:2147483647;background:rgba(0,0,0,0.25);color:#0f0;text-shadow:0 0 3px #000;font:12px/1.5 monospace;padding:8px 12px;border-radius:8px;pointer-events:none;max-width:520px;white-space:pre-wrap";
     document.body.appendChild(b);
   }
   const t = `SENTIFY content.js: ĐÃ CHẠY
@@ -55,9 +55,9 @@ const MAX_NEW = 60; // một lần quét tối đa coi là bao nhiêu tin mới 
 const SETTLE_MS = 800; // đợi Messenger render xong sau khi đổi chat
 const MAX_CATCHUP_STEPS = 40; // số lần cuộn lên tối đa để tìm lại mốc
 
-// ===== LƯU CHỈ "MỐC" XUỐNG Ổ ĐĨA (lọ/đếm KHÔNG lưu, tắt Mess là mất) =====
+// ===== LƯU MỐC + LỌ + ĐẾM XUỐNG Ổ ĐĨA (lọ/đếm hết hạn sau 3 tiếng, mốc giữ mãi) =====
 const STORE_KEY = "sentify_tails_v1";
-// Không có hạn sử dụng: mốc giữ mãi đến khi xóa extension/dữ liệu trình duyệt
+const MAX_AGE_MS = 3 * 60 * 60 * 1000; // 3 tiếng
 
 function hasStorage() {
   return (
@@ -74,11 +74,12 @@ function loadStore() {
         for (const id in saved) {
           const s = saved[id];
           if (s && Array.isArray(s.tail) && s.tail.length) {
+            const fresh = Date.now() - (Number(s.savedAt) || 0) < MAX_AGE_MS;
             chatMemory[id] = {
               partnerName: s.partnerName,
-              tail: s.tail.slice(-TAIL_LEN), // mốc được giữ
-              jar: [], // lọ MỚI, rỗng
-              count: 0, // đếm lại từ 0
+              tail: s.tail.slice(-TAIL_LEN), // mốc luôn giữ
+              jar: fresh && Array.isArray(s.jar) ? s.jar.slice(-JAR_MAX) : [],
+              count: fresh ? Number(s.count) || 0 : 0,
             };
           }
         }
@@ -108,11 +109,16 @@ function flushStore() {
       out[id] = {
         partnerName: m.partnerName,
         tail: m.tail,
-      }; // KHÔNG lưu jar / count
+        jar: m.jar,
+        count: m.count,
+      };
     }
-    const json = JSON.stringify(out);
-    if (json === lastSaved) return; // mốc không đổi thì khỏi ghi lại
+    const json = JSON.stringify(out); // chưa có savedAt
+    if (json === lastSaved) return; // không đổi thì khỏi ghi lại
     lastSaved = json;
+
+    const stamp = Date.now(); // chỉ đóng dấu giờ khi thật sự có thay đổi
+    for (const id in out) out[id].savedAt = stamp;
     chrome.storage.local.set({ [STORE_KEY]: out });
   } catch (e) {}
 }
@@ -255,6 +261,7 @@ function sendJarToBackground(partnerName, jar) {
       message: m.text,
       is_self: m.isSelf,
       timestamp: m.time,
+      ts: m.ts,
     })),
   };
 
@@ -469,6 +476,7 @@ function pushToJar(mem, msg) {
   mem.jar.push({
     text: msg.text,
     isSelf: msg.isSelf,
+    ts: Date.now(),
     time: new Date().toLocaleTimeString("vi-VN", {
       hour: "2-digit",
       minute: "2-digit",

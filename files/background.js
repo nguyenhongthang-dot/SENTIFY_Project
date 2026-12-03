@@ -41,36 +41,27 @@ Lưu ý: Chỉ trả về đúng 1 JSON object, KHÔNG viết bất kỳ chữ n
 }
 `;
 
-// ── Tách lọ thành 2 mảng A / B (thay cho phần ghép box trong server.py) ──
 function buildBox(messages) {
   const box = { A_msgs: [], B_msgs: [] };
   for (const m of messages || []) {
-    const entry = `[${m.timestamp || ""}] ${m.message || ""}`;
+    const entry = {
+      ts: m.ts || 0,
+      line: `[${m.timestamp || ""}] ${m.message || ""}`,
+    };
     if (m.is_self) box.A_msgs.push(entry);
     else box.B_msgs.push(entry);
   }
   return box;
 }
 
-// ── Ghép hội thoại có thứ tự thời gian (port từ _build_chat_text) ──
 function buildChatText(box, userBName) {
-  const lines = [];
-  for (const msg of box.A_msgs) lines.push(`A (Bạn / Người nhắn): ${msg}`);
-  for (const msg of box.B_msgs)
-    lines.push(`B (${userBName} / Đối phương): ${msg}`);
-
-  const extractTime = (line) => {
-    const m = line.match(/\[(\d{2}:\d{2}:\d{2})\]/);
-    return m ? m[1] : "99:99:99";
-  };
-
-  // Array.prototype.sort ổn định => giống sort() của Python
-  lines.sort((a, b) => {
-    const ta = extractTime(a);
-    const tb = extractTime(b);
-    return ta < tb ? -1 : ta > tb ? 1 : 0;
-  });
-  return lines.join("\n");
+  const all = [];
+  for (const e of box.A_msgs)
+    all.push({ ts: e.ts, text: `A (Bạn / Người nhắn): ${e.line}` });
+  for (const e of box.B_msgs)
+    all.push({ ts: e.ts, text: `B (${userBName} / Đối phương): ${e.line}` });
+  all.sort((a, b) => a.ts - b.ts);
+  return all.map((x) => x.text).join("\n");
 }
 
 // ── Gọi Gemini, tự fallback model khi 503/429/404 (port từ _call_gemini) ──
