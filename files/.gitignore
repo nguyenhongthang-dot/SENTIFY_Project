@@ -224,3 +224,4 @@ venv/
 *.gguf
 *.bin
 .env
+

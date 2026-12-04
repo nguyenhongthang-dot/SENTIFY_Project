@@ -58,6 +58,9 @@ const MAX_CATCHUP_STEPS = 40; // số lần cuộn lên tối đa để tìm l�
 // ===== LƯU MỐC + LỌ + ĐẾM XUỐNG Ổ ĐĨA (lọ/đếm hết hạn sau 3 tiếng, mốc giữ mãi) =====
 const STORE_KEY = "sentify_tails_v1";
 const MAX_AGE_MS = 3 * 60 * 60 * 1000; // 3 tiếng
+const LAST_MSG_KEY = "sentify_last_msg_at";
+let lastMsgAt = 0; // lần cuối nhận tin ở BẤT KỲ chai nào
+let lastTs = 0; // để ts luôn tăng dần
 
 function hasStorage() {
   return (
@@ -69,17 +72,18 @@ function loadStore() {
   return new Promise((resolve) => {
     if (!hasStorage()) return resolve();
     try {
-      chrome.storage.local.get(STORE_KEY, (res) => {
+      chrome.storage.local.get([STORE_KEY, LAST_MSG_KEY], (res) => {
         const saved = (res && res[STORE_KEY]) || {};
+        lastMsgAt = Number(res && res[LAST_MSG_KEY]) || 0;
+        const expired = lastMsgAt > 0 && Date.now() - lastMsgAt >= MAX_AGE_MS;
         for (const id in saved) {
           const s = saved[id];
           if (s && Array.isArray(s.tail) && s.tail.length) {
-            const fresh = Date.now() - (Number(s.savedAt) || 0) < MAX_AGE_MS;
             chatMemory[id] = {
               partnerName: s.partnerName,
-              tail: s.tail.slice(-TAIL_LEN), // mốc luôn giữ
-              jar: fresh && Array.isArray(s.jar) ? s.jar.slice(-JAR_MAX) : [],
-              count: fresh ? Number(s.count) || 0 : 0,
+              tail: s.tail.slice(-TAIL_LEN),
+              jar: Array.isArray(s.jar) ? s.jar.slice(-JAR_MAX) : [], // chai LUÔN giữ
+              count: expired ? 0 : Number(s.count) || 0, // chỉ count bị reset
             };
           }
         }
@@ -89,6 +93,18 @@ function loadStore() {
       resolve();
     }
   });
+}
+
+function expireCountsIfIdle() {
+  if (!lastMsgAt || Date.now() - lastMsgAt < MAX_AGE_MS) return;
+  let changed = false;
+  for (const id in chatMemory) {
+    if (chatMemory[id].count) {
+      chatMemory[id].count = 0;
+      changed = true;
+    }
+  }
+  if (changed) saveStore();
 }
 const storeReady = loadStore();
 
@@ -473,21 +489,29 @@ async function catchUp(chatId, tail, bottomList) {
 
 // ===== Xử lý một tin mới (logic lọ giữ nguyên) =====
 function pushToJar(mem, msg) {
+  const ts = Math.max(Date.now(), lastTs + 1); // không bao giờ trùng ts
+  lastTs = ts;
   mem.jar.push({
     text: msg.text,
     isSelf: msg.isSelf,
-    ts: Date.now(),
-    time: new Date().toLocaleTimeString("vi-VN", {
+    ts,
+    time: new Date(ts).toLocaleTimeString("vi-VN", {
       hour: "2-digit",
       minute: "2-digit",
       second: "2-digit",
+      hourCycle: "h23",
     }),
   });
+
+  lastMsgAt = ts; // mốc 3 tiếng chỉ cập nhật khi có tin thật
+  try {
+    chrome.storage.local.set({ [LAST_MSG_KEY]: ts });
+  } catch (e) {}
+
   if (isSentifySnoozed()) {
-    // Đang tạm dừng: vẫn bỏ tin vào lọ, nhưng KHÔNG đếm và KHÔNG gửi AI
-    mem.count = 0;
-    diag.count = 0;
-    diag.stage = "⏸ Đang tạm dừng gửi AI (vẫn lưu tin vào lọ)";
+    // Tạm dừng: vẫn nạp tin vào chai, GIỮ NGUYÊN count, không gửi
+    diag.count = mem.count;
+    diag.stage = "⏸ Đang tạm dừng gửi AI (vẫn lưu tin, count giữ nguyên)";
   } else {
     mem.count++;
     diag.count = mem.count;
@@ -495,7 +519,7 @@ function pushToJar(mem, msg) {
 
     // đủ BATCH_SIZE tin -> gửi NGUYÊN LỌ, reset đếm về 0
     if (mem.count >= BATCH_SIZE) {
-      sendJarToBackground(mem.partnerName, mem.jar);
+      sendJarToBackground(mem.partnerName, mem.jar); // gửi CẢ chai
       mem.count = 0;
       diag.count = 0;
     }
@@ -551,6 +575,7 @@ async function scanMessages() {
 
 async function scanOnce() {
   await storeReady; // đợi nạp mốc cũ xong mới quét
+  expireCountsIfIdle(); // phải chạy TRƯỚC khi nhận tin mới
   const mainChat = document.querySelector('div[role="main"]');
   if (!mainChat) {
     diag.stage = "✗ Không thấy div[role=main] (giao diện Messenger khác)";
