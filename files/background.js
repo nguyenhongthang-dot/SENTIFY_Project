@@ -1,6 +1,5 @@
 // background.js — Service worker: nhận lọ tin nhắn từ content.js -> gọi thẳng Gemini -> trả kết quả về content.js
 // (Thay thế hoàn toàn server.py + ai_caller.py)
-//AQ.Ab8RN6K_i_5pdO3eNu2_mVSFn
 
 importScripts("config.js"); // nạp GEMINI_API_KEY
 
@@ -191,4 +190,3 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
 
   return true; // giữ kênh mở để trả lời bất đồng bộ
 });
-// -nUyah45o8E6BQ27tysyR67bw
