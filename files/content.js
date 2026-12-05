@@ -53,7 +53,6 @@ const JAR_REMOVE = 2; // đủ 15 thì xóa 2 tin cũ nhất
 const TAIL_LEN = 3; // số tin cuối dùng làm "mốc" (3 để ít khớp nhầm khi có nhiều tin lặp)
 const MAX_NEW = 60; // một lần quét tối đa coi là bao nhiêu tin mới (chống khớp nhầm)
 const SETTLE_MS = 800; // đợi Messenger render xong sau khi đổi chat
-const MAX_CATCHUP_STEPS = 40; // số lần cuộn lên tối đa để tìm lại mốc
 
 // ===== LƯU MỐC + LỌ + ĐẾM XUỐNG Ổ ĐĨA (lọ/đếm hết hạn sau 3 tiếng, mốc giữ mãi) =====
 const STORE_KEY = "sentify_tails_v1";
@@ -445,48 +444,6 @@ function mergeUp(older, newer) {
   return older.concat(newer);
 }
 
-// Mốc không còn trong DOM (tin về quá nhiều) -> cuộn ngược lên tìm lại, ghép các đoạn, rồi cuộn về đáy
-async function catchUp(chatId, tail, bottomList) {
-  let merged = bottomList.slice();
-  let lastHeight = -1;
-  let stuck = 0;
-  try {
-    for (let step = 0; step < MAX_CATCHUP_STEPS; step++) {
-      if (location.pathname !== chatId) return null; // đã đổi chat -> bỏ
-      const s = getScroller();
-      const main = document.querySelector('div[role="main"]');
-      if (!s || !main) break;
-
-      s.scrollTop = Math.max(0, s.scrollTop - s.clientHeight * 0.6);
-      diag.stage = "🔎 Đang tìm lại tin bị lỡ (bước " + (step + 1) + ")";
-      renderDiag();
-      await sleep(400);
-
-      merged = mergeUp(readVisible(main), merged);
-      if (
-        locateNew(
-          tail,
-          merged.map((m) => m.sig),
-        ) !== -1
-      )
-        break;
-
-      if (s.scrollTop <= 0) {
-        // đã chạm đỉnh: chờ Messenger nạp thêm lịch sử, nếu không đổi thì dừng
-        if (s.scrollHeight === lastHeight) stuck++;
-        else stuck = 0;
-        lastHeight = s.scrollHeight;
-        if (stuck >= 2) break;
-      }
-    }
-  } finally {
-    const s2 = getScroller();
-    if (s2) s2.scrollTop = s2.scrollHeight;
-    await sleep(250);
-  }
-  return location.pathname === chatId ? merged : null;
-}
-
 // ===== Xử lý một tin mới (logic lọ giữ nguyên) =====
 function pushToJar(mem, msg) {
   const ts = Math.max(Date.now(), lastTs + 1); // không bao giờ trùng ts
@@ -642,33 +599,21 @@ async function scanOnce() {
 
   if (currentUIName !== "Đối Phương") mem.partnerName = currentUIName;
 
-  let list = visible;
-  let idx = locateNew(
+  const list = visible;
+  const idx = locateNew(
     mem.tail,
     list.map((m) => m.sig),
   );
 
-  // Mốc không còn trong DOM (đổi chat / tab ẩn / tắt màn hình, tin về nhiều) -> cuộn lên tìm lại
+  // Mất mốc (hiếm): KHÔNG cuộn tìm lại. Tạo mốc mới từ đáy hiện tại
+  // và coi các tin cuối đang hiển thị là tin mới để vẫn được phân tích.
   if (idx === -1) {
-    const full = await catchUp(chatId, mem.tail, list);
-    if (!full) return; // đã đổi chat giữa chừng, lần sau quét lại
-    list = full;
-    idx = locateNew(
-      mem.tail,
-      list.map((m) => m.sig),
-    );
-  }
-
-  if (idx === -1) {
-    // Hết cách tìm mốc: đặt lại mốc từ đáy hiện tại
-    const fresh = readVisible(
-      document.querySelector('div[role="main"]') || mainChat,
-    );
-    mem.tail = tailOf(fresh.length ? fresh : list);
-    diag.stage = "⚠ Không tìm lại được mốc, đặt lại mốc";
+    mem.tail = tailOf(list);
+    const recent = list.slice(-BATCH_SIZE);
+    recent.forEach((msg) => pushToJar(mem, msg));
+    diag.stage = "⚠ Mất mốc, tạo mốc mới + lấy " + recent.length + " tin cuối";
     return;
   }
-
   const newMessages = list.slice(idx);
   mem.tail = tailOf(list); // cập nhật mốc = tin cuối cùng đã xử lý
 
