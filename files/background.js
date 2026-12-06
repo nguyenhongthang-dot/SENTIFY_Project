@@ -1,7 +1,7 @@
 // background.js — Service worker: nhận lọ tin nhắn từ content.js -> gọi thẳng Gemini -> trả kết quả về content.js
 // (Thay thế hoàn toàn server.py + ai_caller.py)
 
-importScripts("config.js"); // nạp GEMINI_API_KEY
+importScripts("config.js", "masker.js");
 
 // Danh sách model theo thứ tự ưu tiên (giữ nguyên như ai_caller.py).
 // Nếu model đầu bị 503 / 429 / 404 sẽ tự động chuyển sang model tiếp theo.
@@ -45,7 +45,7 @@ function buildBox(messages) {
   for (const m of messages || []) {
     const entry = {
       ts: m.ts || 0,
-      line: `[${m.timestamp || ""}] ${m.message || ""}`,
+      line: `[${m.timestamp || ""}] ${maskSensitive(m.message || "")}`,
     };
     if (m.is_self) box.A_msgs.push(entry);
     else box.B_msgs.push(entry);
