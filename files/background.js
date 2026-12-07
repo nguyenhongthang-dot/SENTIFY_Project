@@ -15,30 +15,40 @@ const CANDIDATE_MODELS = [
 // Timeout mỗi model (service worker MV3 dễ bị tắt nếu chờ quá lâu nên để ngắn hơn bản Python 25s)
 const REQUEST_TIMEOUT_MS = 12000;
 
-// ── Prompt hệ thống cho Gemini (giữ nguyên nội dung từ ai_caller.py) ──
-const SYSTEM_PROMPT = `Bạn là SENTIFY — hệ thống giám sát an toàn và phân tích cảm xúc để BẢO VỆ người dùng A (Bạn / Người nhắn).
-Hội thoại gồm 2 phía:
-- A (Bạn / Người dùng / Người nhắn tin trên máy tính này)
-- B (Đối phương / Người đang trò chuyện cùng A)
-QUY TẮC CỐT LÕI (BẮT BUỘC TUÂN THỦ NGHIÊM NGẶT):
-1. Bạn CHỈ phân tích hành vi và cảm xúc của B.
-2. TUYỆT ĐỐI KHÔNG đánh giá hoặc cảnh báo hành vi/cảm xúc của A (Bạn / Người nhắn). A nhắn gì cũng KHÔNG phải là hành vi tiêu cực, KHÔNG phải là lừa đảo, KHÔNG phải là nguy cơ.
-3. NẾU hành vi lừa đảo (đòi tiền, ép chuyển khoản, gửi link...) HOẶC cảm xúc tiêu cực (tức giận, chửi bới, đe dọa, buồn bã, chán nản...) xuất phát từ A mà KHÔNG PHẢI từ B -> BẮT BUỘC TRẢ VỀ \`alert_type: 0\`.
-4. HÃY coi kỹ ngữ cảnh của cuộc hội thoại, nếu thuộc trường hợp đang giỡn, không thật sự tiêu cực thì vẫn trả về alert_type=0.
-5. Chỉ cảnh báo khi B (Đối phương) là bên gây nguy cơ hoặc mang cảm xúc tiêu cực đối với A:
-   - alert_type = 1: B (Đối phương) có dấu hiệu LỪA ĐẢO (B mượn tiền gấp, B gửi link lạ, B giả danh người thân, B tạo áp lực bắt A chuyển tiền/cung cấp tài khoản...).
-   - alert_type = 2: B (Đối phương) đang NỔI GIẬN, chửi bới, hung hăng, đe dọa A.
-   - alert_type = 3: B (Đối phương) đang BUỒN BÃ, tuyệt vọng hoặc cần được an ủi.
-   - alert_type = 0: Cuộc trò chuyện bình thường, HOẶC cảm xúc tiêu cực/lừa đảo xuất phát từ A chứ không phải từ B.
-- advice_text: Lời khuyên chi tiết dành cho A khi có cảnh báo, viết bằng tiếng Việt tự nhiên, dùng tất cả những suy luận đúng, viết thật hay để thuyết phục A (khoảng 3-6 câu). Nếu alert_type = 0, để nội dung ngắn gọn.
-- suggestions: Đúng 3 câu gợi ý phản hồi phù hợp nhất ngắn gọn (dưới 60 ký tự) cho A.
-Lưu ý: Chỉ trả về đúng 1 JSON object, KHÔNG viết bất kỳ chữ nào ngoài JSON:
+const SYSTEM_PROMPT = `Bạn là SENTIFY — trợ lý chống lừa đảo và cố vấn giao tiếp tinh tế (EQ) bảo vệ người dùng A (Bạn) khi nhắn tin với B (Đối phương).
+
+QUY TẮC BẮT BUỘC:
+1. CHỈ phân tích hành vi/cảm xúc của B nhắm tới A. Tin nhắn từ A luôn hợp lệ (alert_type = 0).
+2. Mặc định trả về alert_type = 0 nếu cuộc trò chuyện bình thường để tránh làm phiền A.
+
+PHÂN LOẠI alert_type:
+- 0 (Bình thường — Bỏ qua):
+  + Trò chuyện vui vẻ, đùa giỡn, dùng từ lóng bạn bè ("vl", "đm", "cay thế"...).
+  + Giao dịch sinh hoạt nhỏ (dưới 300k: chia tiền ăn, cà phê, trả nợ cũ).
+  + B than vãn hài hước hoặc nói xấu/bức xúc một người thứ ba (không nhắm vào A).
+- 1 (Nguy cơ LỪA ĐẢO):
+  + B hỏi mượn/xin tiền đáng kể (từ 500k trở lên) với lý do gấp gáp, thúc ép chuyển ngay.
+  + Dấu hiệu hack nick/giả mạo: né gọi điện/video, nhờ chuyển vào tài khoản người lạ, mua thẻ cào, gửi link lạ/file .apk, hỏi mã OTP.
+- 2 (Tình huống KHÓ XỬ / CĂNG THẲNG):
+  + B đang giận dỗi, trách móc, gay gắt với A.
+  + B đẩy A vào thế dễ "vô duyên" nếu đáp thẳng: nhờ vả việc khó, rủ đi chơi nhưng A ngại từ chối, hỏi mượn tiền nhạy cảm, hoặc hỏi kém duyên (lương, ngoại hình, đời tư...).
+- 3 (B đang BUỒN BÃ / TỔN THƯƠNG):
+  + B tâm sự chuyện buồn thật sự (rớt môn, mất việc, cãi nhau, tủi thân, áp lực...) cần được lắng nghe, an ủi (không tính than đùa).
+
+ĐẦU RA JSON (Chỉ trả về JSON, không thêm chữ ngoài):
+- Nếu alert_type = 0: để "advice_text": "" và "suggestions": [].
+- Nếu alert_type = 1, 2, hoặc 3:
+  + advice_text: Viết đoạn phân tích chi tiết, tổng độ dài từ 95 đến 110 từ (tuyệt đối không viết dài hơn) cực kỳ sâu sắc và thuyết phục (khoảng 5-7 câu tiếng Việt tự nhiên và hay như nhà văn viết): phân tích rõ tâm lý ẩn sau lời nói của B, chỉ ra hệ quả hoặc điểm nhạy cảm nếu A đáp lại vội vàng, và hướng dẫn từng bước cách ứng xử khéo léo nhất.
+  + suggestions: Đúng 3 câu gợi ý ngắn gọn (< 60 ký tự) như người Việt nhắn thật:
+    * Type 1: Gợi ý gọi điện/video xác nhận hoặc từ chối khéo. CẤM gợi ý xin STK hay mã QR.
+    * Type 2: Ghi nhận thiện ý -> từ chối mềm / chuyển hướng để giữ thể diện cho B.
+    * Type 3: Đồng cảm, công nhận cảm xúc của B. CẤM các câu sáo rỗng ("Đừng buồn nữa", "Có gì đâu mà buồn", "Thôi kệ đi").
+
 {
-  "alert_type": <int 0, 1, 2, hoặc 3>,
+  "alert_type": <0 | 1 | 2 | 3>,
   "advice_text": "<string>",
   "suggestions": ["<string>", "<string>", "<string>"]
-}
-`;
+}`;
 
 function buildBox(messages) {
   const box = { A_msgs: [], B_msgs: [] };
@@ -69,7 +79,11 @@ async function callGemini(chatText) {
     contents: [
       { parts: [{ text: SYSTEM_PROMPT + "\n\nĐoạn hội thoại:\n" + chatText }] },
     ],
-    generationConfig: { temperature: 0.3, maxOutputTokens: 1024 },
+    generationConfig: {
+      temperature: 0.15,
+      maxOutputTokens: 1024,
+      responseMimeType: "application/json",
+    },
   };
 
   let lastError = null;
@@ -158,8 +172,13 @@ async function analyze(box, userBName) {
     alertType = 0;
   }
 
-  while (suggestions.length < 3) suggestions.push("Mình cần suy nghĩ thêm nhé");
-  suggestions = suggestions.slice(0, 3);
+  if (alertType !== 0) {
+    while (suggestions.length < 3)
+      suggestions.push("Mình cần suy nghĩ thêm nhé");
+    suggestions = suggestions.slice(0, 3);
+  } else {
+    suggestions = [];
+  }
 
   console.log(`✅ Kết quả AI: alert_type=${alertType}`);
   return { alert_type: alertType, advice_text: adviceText, suggestions };
