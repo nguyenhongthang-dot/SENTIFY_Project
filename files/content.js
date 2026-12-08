@@ -1,6 +1,31 @@
 // ===== SENTIFY content.js — bản chống mất tin =====
 // ===== BẢNG CHẨN ĐOÁN (góc dưới trái trang) — xóa khối này khi đã sửa xong =====
 const FORCE_ALLOW_GROUP = false; // true = KHÔNG chặn nhóm (chỉ dùng để test)
+
+// ===== CÔNG TẮC BẢNG CHẨN ĐOÁN: mặc định TẮT, bấm logo S trên thanh công cụ để bật/tắt =====
+const DIAG_KEY = "sentify_show_diag";
+let showDiag = false;
+try {
+  chrome.storage.local.get(DIAG_KEY, (r) => {
+    if (chrome.runtime.lastError) return;
+    showDiag = !!(r && r[DIAG_KEY]);
+    renderDiag();
+  });
+  // Đồng bộ nếu bật/tắt ở tab Messenger khác
+  chrome.storage.onChanged.addListener((changes, area) => {
+    if (area === "local" && changes[DIAG_KEY]) {
+      showDiag = !!changes[DIAG_KEY].newValue;
+      renderDiag();
+    }
+  });
+  // Nhận lệnh từ background khi bấm logo
+  chrome.runtime.onMessage.addListener((msg) => {
+    if (msg && msg.type === "SENTIFY_TOGGLE_DIAG") {
+      chrome.storage.local.set({ [DIAG_KEY]: !showDiag });
+    }
+  });
+} catch (e) {}
+
 const diag = {
   jarText: "-",
   advice: "-",
@@ -17,25 +42,29 @@ const diag = {
 function renderDiag() {
   if (!document.body) return;
   let b = document.getElementById("sentify-diag");
+  if (!showDiag) {
+    if (b) b.remove(); // tắt thì gỡ hẳn bảng khỏi trang, Messenger không thấy gì
+    return;
+  }
   if (!b) {
     b = document.createElement("div");
     b.id = "sentify-diag";
     b.style.cssText =
-      "position:fixed;left:8px;bottom:8px;z-index:2147483647;background:rgba(0,0,0,0.25);color:#0f0;text-shadow:0 0 3px #000;font:12px/1.5 monospace;padding:8px 12px;border-radius:8px;pointer-events:none;max-width:520px;white-space:pre-wrap";
+      "position:fixed;left:8px;bottom:8px;z-index:2147483647;background:rgba(0,0,0,1);color:#0f0;text-shadow:0 0 3px #000;font:12px/1.5 monospace;padding:8px 12px;border-radius:8px;pointer-events:none;max-width:520px;white-space:pre-wrap";
     document.body.appendChild(b);
   }
   const t = `SENTIFY content.js: ĐÃ CHẠY
-Bước: ${diag.stage}
-Tên đối phương: ${diag.name}
-Là nhóm?: ${diag.group}
-Lý do: ${diag.reason}
-Số khối text thấy: ${diag.elems}
-Đếm tin mới: ${diag.count}/${BATCH_SIZE}
-Đã gửi lên background: ${diag.sent} lần
-Phản hồi: ${diag.resp}
-AI nói: ${diag.advice}
-Tin vừa gửi Gemini (A=bạn, B=đối phương):
-${diag.jarText}${diag.err ? "\nLỖI: " + diag.err : ""}`;
+  Bước: ${diag.stage}
+  Tên đối phương: ${diag.name}
+  Là nhóm?: ${diag.group}
+  Lý do: ${diag.reason}
+  Số khối text thấy: ${diag.elems}
+  Đếm tin mới: ${diag.count}/${BATCH_SIZE}
+  Đã gửi lên background: ${diag.sent} lần
+  Phản hồi: ${diag.resp}
+  AI nói: ${diag.advice}
+  Tin vừa gửi Gemini (A=bạn, B=đối phương):
+  ${diag.jarText}${diag.err ? "\nLỖI: " + diag.err : ""}`;
   if (b.textContent !== t) b.textContent = t;
 }
 
