@@ -18,11 +18,19 @@ try {
       renderDiag();
     }
   });
-  // Nhận lệnh từ background khi bấm logo
+  // Bật/tắt bảng chẩn đoán bằng phím tắt Alt + Shift + D
+  document.addEventListener(
+    "keydown",
+    (e) => {
+      if (e.altKey && e.shiftKey && e.code === "KeyD") {
+        e.preventDefault();
+        chrome.storage.local.set({ [DIAG_KEY]: !showDiag });
+      }
+    },
+    true,
+  );
   chrome.runtime.onMessage.addListener((msg) => {
-    if (msg && msg.type === "SENTIFY_TOGGLE_DIAG") {
-      chrome.storage.local.set({ [DIAG_KEY]: !showDiag });
-    }
+    if (msg && msg.type === "SENTIFY_MANUAL_REQUEST") handleManualRequest();
   });
 } catch (e) {}
 
@@ -297,8 +305,9 @@ function detectIsSelf(element) {
   return elCenter > chatCenter;
 }
 
-function sendJarToBackground(partnerName, jar) {
+function sendJarToBackground(partnerName, jar, manual = false) {
   const payload = {
+    mode: manual ? "manual" : "auto",
     user_A: "Bạn",
     user_B: partnerName,
     messages: jar.map((m) => ({
@@ -321,6 +330,7 @@ function sendJarToBackground(partnerName, jar) {
     chrome.runtime.sendMessage(
       { type: "SENTIFY_MESSAGE", payload },
       (response) => {
+        if (manual) manualBusy = false;
         if (chrome.runtime.lastError) {
           diag.err = "sendMessage: " + chrome.runtime.lastError.message;
           diag.resp = "KHÔNG nhận được phản hồi";
@@ -339,7 +349,9 @@ function sendJarToBackground(partnerName, jar) {
           const aiData = response.data.ai_result;
           diag.advice = String(aiData.advice_text || "(trống)").slice(0, 150);
           diag.resp =
-            "Gemini OK, alert_type = " +
+            "Gemini OK" +
+            (manual ? " (THỦ CÔNG)" : "") +
+            ", alert_type = " +
             aiData.alert_type +
             (aiData.alert_type > 0
               ? " -> hiện popup"
@@ -349,6 +361,7 @@ function sendJarToBackground(partnerName, jar) {
               aiData.alert_type,
               aiData.advice_text,
               aiData.suggestions,
+              manual,
             );
           }
         }
@@ -356,12 +369,35 @@ function sendJarToBackground(partnerName, jar) {
       },
     );
   } catch (e) {
+    if (manual) manualBusy = false;
     diag.err =
       "sendMessage ném lỗi: " +
       e.message +
       " (thường do reload extension mà chưa F5 trang)";
     renderDiag();
   }
+}
+
+let manualBusy = false;
+async function handleManualRequest() {
+  await storeReady;
+  if (manualBusy) return;
+  const mem = chatMemory[location.pathname];
+
+  if (!mem || !Array.isArray(mem.jar) || mem.jar.length === 0) {
+    diag.stage =
+      "⚠ Bấm logo nhưng chai đang rỗng (chưa có tin) -> không gửi AI";
+    renderDiag();
+    return;
+  }
+
+  manualBusy = true;
+  diag.stage =
+    "🖱 Người dùng bấm logo -> gửi " + mem.jar.length + " tin cho AI";
+  sendJarToBackground(mem.partnerName, mem.jar, true);
+  mem.count = 0;
+  diag.count = 0;
+  saveStore();
 }
 
 function getScroller() {

@@ -49,9 +49,19 @@ function playPopupSound() {
 let sentifyOverlayPending = false;
 
 // Phát âm thanh -> chờ 1 giây -> mới hiện popup
-async function showSentifyOverlay(alert_type, advice_text, suggestions) {
-  if (alert_type === 0 || sentifyOverlayPending || isSentifySnoozed()) return;
-  if (document.getElementById("sentify-overlay-wrapper")) return;
+async function showSentifyOverlay(
+  alert_type,
+  advice_text,
+  suggestions,
+  force = false,
+) {
+  if (alert_type === 0) return;
+  if (!force && (sentifyOverlayPending || isSentifySnoozed())) return;
+  const oldPopup = document.getElementById("sentify-overlay-wrapper");
+  if (oldPopup) {
+    if (!force) return;
+    oldPopup.remove();
+  }
 
   sentifyOverlayPending = true;
   playPopupSound();
@@ -80,6 +90,10 @@ function renderSentifyOverlay(alert_type, advice_text, suggestions) {
     alertTitle = "PHÂN TÍCH: ĐỐI PHƯƠNG ĐANG BUỒN BÃ";
     alertColor = "#f2ce1b";
     iconColor = alertColor;
+  } else if (alert_type === 4) {
+    alertTitle = "GỢI Ý: CÁCH TRẢ LỜI PHÙ HỢP";
+    alertColor = "#06b0c3";
+    iconColor = "#06b0c3";
   } else {
     alertTitle = "THÔNG BÁO HỆ THỐNG";
     alertColor = "#2ECC71";

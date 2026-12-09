@@ -44,6 +44,23 @@ PHÂN LOẠI alert_type:
   "suggestions": ["<string>", "<string>", "<string>"]
 }`;
 
+const MANUAL_PROMPT = `Bạn là SENTIFY — cố vấn giao tiếp (EQ) cho người dùng A (Bạn) khi nhắn tin với B (Đối phương). Người dùng A vừa CHỦ ĐỘNG nhờ bạn gợi ý cách trả lời, nên LUÔN phải đưa ra gợi ý, không được bỏ trống.
+
+NGUYÊN TẮC:
+1. Hội thoại xếp theo thời gian, dòng cuối là mới nhất. Đọc từ đầu để hiểu mạch chuyện, nhưng bám vào những tin gần nhất.
+2. Phân tích tâm lý, cảm xúc, ý định thật sự của B (vui, buồn, giận, đùa, thăm dò, nhờ vả, khó xử, tán tỉnh, hỏi han...) rồi giúp A trả lời phù hợp, khéo léo, đúng hoàn cảnh. Nếu thấy dấu hiệu lừa đảo (xin tiền gấp, hỏi OTP, link lạ, file .apk, né gọi video) thì nhắc A cẩn trọng ngay trong advice_text.
+3. Nếu tin cuối là của A, hãy gợi ý tin A có thể nhắn tiếp để duy trì hoặc khép lại mạch chuyện cho tự nhiên.
+
+ĐẦU RA (chỉ JSON, không thêm chữ ngoài):
+- advice_text: đúng 4 câu, mỗi câu khoảng 23 chữ (tổng khoảng 90 chữ), viết liền một đoạn. Câu 1: tâm lý ẩn sau lời B. Câu 2: hệ quả nếu A đáp vội hoặc đáp sai. Câu 3-4: cách ứng xử từng bước. Giọng người từng trải, bám sát nội dung cuộc chat.
+- suggestions: đúng 3 tin nhắn A có thể gửi NGAY SAU tin cuối, mỗi tin dưới 60 ký tự, nối đúng mạch chuyện như người thật đang nhắn, không lôi chuyện cũ, không lặp điều A đã nói. Giữ cách xưng hô và giọng điệu của A (chưa rõ thì dùng "mình/bạn"). 3 câu đi 3 hướng khác nhau (ví dụ: thân mật / lịch sự / khéo từ chối hoặc chuyển hướng). Nếu có dấu hiệu lừa đảo thì CẤM xin STK hay mã QR, hãy gợi ý gọi điện/video xác nhận.
+
+{
+  "context_note": "<1 câu: B vừa nói/hỏi gì, A đã đáp gì>",
+  "advice_text": "<string>",
+  "suggestions": ["<string>", "<string>", "<string>"]
+}`;
+
 function buildBox(messages) {
   const box = { A_msgs: [], B_msgs: [] };
   for (const m of messages || []) {
@@ -68,10 +85,10 @@ function buildChatText(box, userBName) {
 }
 
 // ── Gọi Gemini, tự fallback model khi 503/429/404 (port từ _call_gemini) ──
-async function callGemini(chatText) {
+async function callGemini(chatText, systemPrompt = SYSTEM_PROMPT) {
   const requestBody = {
     contents: [
-      { parts: [{ text: SYSTEM_PROMPT + "\n\nĐoạn hội thoại:\n" + chatText }] },
+      { parts: [{ text: systemPrompt + "\n\nĐoạn hội thoại:\n" + chatText }] },
     ],
     generationConfig: {
       temperature: 0.15,
@@ -143,7 +160,7 @@ async function callGemini(chatText) {
 }
 
 // ── Phân tích 1 box chat (port từ analyze) ──
-async function analyze(box, userBName) {
+async function analyze(box, userBName, manual = false) {
   if (!box.B_msgs.length) {
     console.log("⏳ Đối phương chưa gửi tin nhắn nào. Bỏ qua phân tích...");
     return null;
@@ -154,8 +171,21 @@ async function analyze(box, userBName) {
     `🤖 Đang gửi ${chatText.length} ký tự đến Gemini để phân tích...`,
   );
 
-  const result = await callGemini(chatText);
+  const result = await callGemini(
+    chatText,
+    manual ? MANUAL_PROMPT : SYSTEM_PROMPT,
+  );
   if (!result || typeof result !== "object") return null;
+
+  if (manual) {
+    const adv = result.advice_text || "";
+    let sugg = Array.isArray(result.suggestions)
+      ? result.suggestions.filter(Boolean)
+      : [];
+    if (!adv || !sugg.length) return null;
+    while (sugg.length < 3) sugg.push("Mình cần suy nghĩ thêm nhé");
+    return { alert_type: 4, advice_text: adv, suggestions: sugg.slice(0, 3) };
+  }
 
   let alertType = result.alert_type;
   const adviceText = result.advice_text || "";
@@ -191,7 +221,9 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
   const userB = payload.user_B || "Đối Phương";
   const box = buildBox(payload.messages);
 
-  analyze(box, userB)
+  const manual = payload.mode === "manual";
+
+  analyze(box, userB, manual)
     // Giữ đúng cấu trúc { ok, data: { ai_result } } như server cũ => content.js KHÔNG cần sửa
     .then((aiResult) =>
       sendResponse({ ok: true, data: { ai_result: aiResult } }),
@@ -204,10 +236,9 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
   return true; // giữ kênh mở để trả lời bất đồng bộ
 });
 
-// Bấm logo extension -> bật/tắt bảng chẩn đoán trên tab Messenger hiện tại
 chrome.action.onClicked.addListener((tab) => {
   if (!tab || !tab.id) return;
-  chrome.tabs.sendMessage(tab.id, { type: "SENTIFY_TOGGLE_DIAG" }, () => {
-    void chrome.runtime.lastError; // tab không phải Messenger thì bỏ qua
+  chrome.tabs.sendMessage(tab.id, { type: "SENTIFY_MANUAL_REQUEST" }, () => {
+    void chrome.runtime.lastError;
   });
 });
