@@ -171,7 +171,7 @@ function renderSentifyOverlay(alert_type, advice_text, suggestions) {
 
             <div class="action">
               <div class="snooze" id="snooze" role="checkbox" aria-checked="false" tabindex="0">
-                <span>Không hiện cảnh báo trong vòng 1 tiếng ?</span>
+                <span>Không hiện cảnh báo trong vòng 1 giờ ?</span>
                 <span class="snooze-box">
                   <svg viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg">
                     <path d="M5 12.6l4.6 4.6L19 7.6" stroke="#FFFFFF" stroke-width="3"
