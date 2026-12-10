@@ -326,6 +326,7 @@ function sendJarToBackground(partnerName, jar, manual = false) {
   diag.resp = "đang chờ background/Gemini...";
   diag.err = "";
   renderDiag();
+  setSentifyAiPending(true);
   try {
     chrome.runtime.sendMessage(
       { type: "SENTIFY_MESSAGE", payload },
@@ -334,6 +335,7 @@ function sendJarToBackground(partnerName, jar, manual = false) {
         if (chrome.runtime.lastError) {
           diag.err = "sendMessage: " + chrome.runtime.lastError.message;
           diag.resp = "KHÔNG nhận được phản hồi";
+          setSentifyAiPending(false);
           renderDiag();
           return;
         }
@@ -365,11 +367,13 @@ function sendJarToBackground(partnerName, jar, manual = false) {
             );
           }
         }
+        setSentifyAiPending(false);
         renderDiag();
       },
     );
   } catch (e) {
     if (manual) manualBusy = false;
+    setSentifyAiPending(false);
     diag.err =
       "sendMessage ném lỗi: " +
       e.message +
@@ -381,7 +385,7 @@ function sendJarToBackground(partnerName, jar, manual = false) {
 let manualBusy = false;
 async function handleManualRequest() {
   await storeReady;
-  if (manualBusy) return;
+  if (manualBusy || isSentifyCountFrozen()) return; // đang chờ AI / popup đang hiện => khóa
   const mem = chatMemory[location.pathname];
 
   if (!mem || !Array.isArray(mem.jar) || mem.jar.length === 0) {
@@ -530,7 +534,12 @@ function pushToJar(mem, msg) {
     chrome.storage.local.set({ [LAST_MSG_KEY]: ts });
   } catch (e) {}
 
-  if (isSentifySnoozed()) {
+  if (isSentifyCountFrozen()) {
+    // Đang chờ AI / popup đang hiện: vẫn nạp tin vào lọ, count ĐỨNG YÊN, không gửi
+    diag.count = mem.count;
+    diag.stage =
+      "🔒 Đang chờ AI / popup đang hiện (tin vẫn vào lọ, count đứng yên)";
+  } else if (isSentifySnoozed()) {
     // Tạm dừng: vẫn nạp tin vào chai, GIỮ NGUYÊN count, không gửi
     diag.count = mem.count;
     diag.stage = "⏸ Đang tạm dừng gửi AI (vẫn lưu tin, count giữ nguyên)";

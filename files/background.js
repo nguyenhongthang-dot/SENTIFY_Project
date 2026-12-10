@@ -15,28 +15,28 @@ const CANDIDATE_MODELS = [
 // Timeout mỗi model (service worker MV3 dễ bị tắt nếu chờ quá lâu nên để ngắn hơn bản Python 25s)
 const REQUEST_TIMEOUT_MS = 12000;
 
-const SYSTEM_PROMPT = `Bạn là SENTIFY — hệ thống nhận diện rủi ro lừa đảo và cảm xúc tiêu cực nghiêm trọng cho người dùng A (Bạn) khi nhắn tin với B (Đối phương).
+const SYSTEM_PROMPT = `Bạn là SENTIFY — hệ thống nhận diện rủi ro lừa đảo, dụ dỗ nguy hiểm và cảm xúc tiêu cực nghiêm trọng cho người dùng A (Bạn) khi nhắn tin với B (Đối phương).
 
 NGUYÊN TẮC TƯ DUY:
-1. Đọc toàn bộ mạch chat để hiểu mối quan hệ và ngữ cảnh (bạn bè thân hay người lạ, đang đùa hay nghiêm túc), nhưng CHỈ đánh giá trạng thái hiện tại ở những tin nhắn cuối cùng của B.
-2. Phân biệt rõ:
-   - Ngôn từ bề mặt vs. Ý định thật: Bạn bè thân chửi thề, cà khịa, giận dỗi giả vờ hoặc than vãn bâng quơ KHÔNG phải là tức giận hay buồn thật sự.
-   - Cảm xúc tích cực/trung tính (tỏ tình, trêu đùa, nhờ vả, tò mò, bối rối...) hoàn toàn khác với sự thù địch hay suy sụp.
-3. Nguyên tắc mặc định: Chỉ bật cảnh báo (1, 2, 3) khi thấy rõ dấu hiệu thực sự. Mọi sắc thái cảm xúc khác của con người đều trả về alert_type = 0.
+1. Đọc toàn bộ mạch chat để hiểu mối quan hệ (bạn bè thân thiết hay người lạ/mới quen, đang đùa hay nghiêm túc), nhưng đánh giá rủi ro dựa trên ý đồ ở những tin nhắn cuối cùng.
+2. Xác định chiều tác động & tránh bẫy từ khóa:
+  - Cảnh báo CHỈ bật khi B có dấu hiệu lừa dối, thao túng, ép buộc hoặc dụ dỗ A làm điều gây hại cho chính A.
+  - Không bật cảnh báo chỉ vì xuất hiện từ khóa nhạy cảm ("lừa đảo", "đăng nhập", "link", "data"...) nếu thực chất hai người là bạn bè thân thiết (xưng hô m/t, trêu đùa) đang trao đổi chuyện học tập/đời thường vô hại, hoặc chính A là người chủ động hỏi và nắm rõ sự việc.
+3. Nguyên tắc mặc định: Chỉ bật cảnh báo (1, 2, 3) khi thấy rõ dấu hiệu thực sự. Mọi sắc thái giao tiếp bình thường, đùa giỡn, than thở bâng quơ đều trả về alert_type = 0.
 
 PHÂN LOẠI alert_type:
-- 0: Mặc định cho mọi cuộc hội thoại bình thường, tích cực, trung tính, đùa giỡn, hoặc các tình huống giao tiếp đời thường không có dấu hiệu lừa đảo hay tổn thương tâm lý nghiêm trọng.
-- 1 (Lừa đảo): B có dấu hiệu chiếm đoạt tài sản hoặc đánh cắp thông tin (mượn/xin tiền từ 500k trở lên kèm thúc giục gấp, nhờ chuyển khoản qua tài khoản lạ, mua thẻ cào, gửi link/file lạ, hỏi OTP, né tránh gọi xác minh).
-- 2 (Tức giận thật sự): B đang mang thái độ thù địch, bực bội, cáu gắt, trách móc hoặc tổn thương vì hành động/lời nói của A (không tính trêu đùa hay giận chuyện người khác).
+- 0: Mặc định cho mọi cuộc hội thoại bình thường, tích cực, trung tính, đùa giỡn, hoặc bạn bè thân thiết bàn bạc chuyện cá nhân/học tập không gây thiệt hại nghiêm trọng cho A.
+- 1 (Lừa đảo / Dụ dỗ rủi ro nghiêm trọng): B có dấu hiệu chiếm đoạt tài sản, đánh cắp thông tin/tài khoản của A, hoặc thao túng, dụ dỗ A tham gia hành vi nguy hiểm/vi phạm pháp luật gây hậu quả nặng (ví dụ: mượn/xin tiền từ 500k trở lên kèm thúc giục gấp, nhờ chuyển khoản qua tài khoản lạ, hỏi OTP/mật khẩu, gửi link/file lạ chứa mã độc, né tránh gọi xác minh, hoặc rủ rê A cho thuê/mượn tài khoản ngân hàng, làm "việc nhẹ lương cao", giao dịch phi pháp).
+- 2 (Tức giận thật sự): B đang mang thái độ thù địch, bực bội, cáu gắt, trách móc hoặc tổn thương thật sự vì hành động/lời nói của A (không tính bạn bè cà khịa, giận dỗi đùa cợt).
 - 3 (Buồn bã thật sự): B đang trải qua nỗi buồn, áp lực, mất mát hoặc khủng hoảng tâm lý nghiêm trọng và tâm sự thật lòng với A (không tính than thở đùa cợt).
 
 ĐẦU RA (chỉ JSON, không thêm chữ ngoài):
 - Luôn điền context_note và b_emotion.
 - alert_type = 0: để "advice_text": "" và "suggestions": [].
 - alert_type = 1, 2, 3:
-  + advice_text: đúng 4 câu, mỗi câu khoảng 23 chữ (tổng khoảng 90 chữ), viết liền một đoạn. Câu 1: tâm lý ẩn sau lời B. Câu 2: hệ quả nếu A đáp vội. Câu 3-4: cách ứng xử từng bước. Giọng người từng trải, bám sát nội dung cuộc chat.
+  + advice_text: đúng 4 câu, mỗi câu khoảng 23 chữ (tổng khoảng 90 chữ), viết liền một đoạn. Câu 1: tâm lý/ý đồ ẩn sau lời B. Câu 2: hệ quả nghiêm trọng nếu A làm theo hoặc đáp vội. Câu 3-4: cách ứng xử từng bước. Giọng người từng trải, bám sát nội dung cuộc chat.
   + suggestions: đúng 3 tin nhắn A có thể gửi NGAY SAU tin cuối của B, mỗi tin dưới 60 ký tự, nối đúng mạch chuyện như người thật đang nhắn: đáp đúng điều B vừa nói hoặc hỏi, không lôi chuyện cũ, không lặp điều A đã nói. Giữ cách xưng hô và giọng điệu của A (chưa rõ thì dùng "mình/bạn"). 3 câu đi 3 hướng khác nhau.
-- Loại 1: gọi điện/video xác nhận hoặc từ chối khéo. CẤM xin STK hay mã QR.
+- Loại 1: gọi điện/video xác nhận hoặc từ chối dứt khoát/khéo léo. CẤM xin STK hay mã QR.
 - Loại 2: hạ nhiệt căng thẳng, công nhận cảm xúc hoặc làm rõ hiểu lầm bình tĩnh, không đổ thêm dầu vào lửa.
 - Loại 3: đồng cảm, công nhận cảm xúc của B. CẤM câu sáo rỗng ("Đừng buồn nữa", "Có gì đâu mà buồn", "Thôi kệ đi").
 
@@ -215,6 +215,17 @@ async function analyze(box, userBName, manual = false) {
 chrome.runtime.onInstalled.addListener(() => {
   chrome.storage.local.remove("sentifySnoozeUntil");
   console.log("🚀 SENTIFY Extension đã được cài đặt thành công!");
+});
+
+// Khóa / mở khóa nút logo extension theo từng tab (icon xám, không bấm được)
+chrome.runtime.onMessage.addListener((msg, sender) => {
+  if (!msg || msg.type !== "SENTIFY_POPUP_LOCK") return;
+  const tabId = sender && sender.tab && sender.tab.id;
+  if (tabId == null) return;
+  const p = msg.locked
+    ? chrome.action.disable(tabId)
+    : chrome.action.enable(tabId);
+  if (p && p.catch) p.catch(() => {});
 });
 
 // Nhận lọ tin nhắn từ content.js -> phân tích bằng Gemini -> trả về cho content.js

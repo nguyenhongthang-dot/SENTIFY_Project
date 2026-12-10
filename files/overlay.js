@@ -48,6 +48,56 @@ function playPopupSound() {
 
 let sentifyOverlayPending = false;
 
+// ===== Cờ "đang chờ AI" + trạng thái popup bận (dùng chung với content.js) =====
+let sentifyAiPending = false;
+let sentifyAiTimer = null;
+let sentifyLastLock = false;
+
+function isSentifyPopupBusy() {
+  return (
+    sentifyOverlayPending ||
+    !!document.getElementById("sentify-overlay-wrapper")
+  );
+}
+// count bị đóng băng khi: đang chờ AI HOẶC popup đang chờ hiện/đang hiện
+function isSentifyCountFrozen() {
+  return sentifyAiPending || isSentifyPopupBusy();
+}
+
+// Báo background khóa/mở khóa nút logo của TAB này
+function updateSentifyLock() {
+  const busy = isSentifyCountFrozen();
+  if (busy === sentifyLastLock) return;
+  sentifyLastLock = busy;
+  try {
+    chrome.runtime.sendMessage(
+      { type: "SENTIFY_POPUP_LOCK", locked: busy },
+      () => void chrome.runtime.lastError,
+    );
+  } catch (e) {}
+}
+
+function setSentifyAiPending(v) {
+  sentifyAiPending = v;
+  clearTimeout(sentifyAiTimer);
+  if (v) {
+    // chốt an toàn: 60 giây không có phản hồi thì tự mở khóa
+    sentifyAiTimer = setTimeout(() => {
+      sentifyAiPending = false;
+      updateSentifyLock();
+    }, 60000);
+  }
+  updateSentifyLock();
+}
+
+// Mới tải/F5 trang: chắc chắn nút logo đang mở khóa
+try {
+  chrome.runtime.sendMessage(
+    { type: "SENTIFY_POPUP_LOCK", locked: false },
+    () => void chrome.runtime.lastError,
+  );
+} catch (e) {}
+
 // Phát âm thanh -> chờ 1 giây -> mới hiện popup
 async function showSentifyOverlay(
   alert_type,
@@ -64,11 +114,13 @@ async function showSentifyOverlay(
   }
 
   sentifyOverlayPending = true;
+  updateSentifyLock(); // ← THÊM
   playPopupSound();
   await new Promise((r) => setTimeout(r, 1000)); // chờ 1 giây
   sentifyOverlayPending = false;
 
   renderSentifyOverlay(alert_type, advice_text, suggestions);
+  updateSentifyLock(); // ← THÊM
 }
 
 function renderSentifyOverlay(alert_type, advice_text, suggestions) {
@@ -216,6 +268,7 @@ function renderSentifyOverlay(alert_type, advice_text, suggestions) {
     if (snoozeChecked) setSentifySnooze(); // ← THÊM
     window.removeEventListener("resize", fit);
     wrapper.remove();
+    updateSentifyLock(); // ← THÊM
   };
 
   // ---- Logic: chọn 1 gợi ý (exclusive) + copy ----
