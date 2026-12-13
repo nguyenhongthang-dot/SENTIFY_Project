@@ -23,12 +23,21 @@
       "matches": ["*://*.messenger.com/*"],
       "js": ["overlay.js", "content.js"],
       "run_at": "document_idle"
+    },
+    {
+      "matches": ["*://*.facebook.com/*"],
+      "js": ["overlay.js", "facebook.js"],
+      "run_at": "document_idle"
     }
   ],
   "web_accessible_resources": [
     {
       "resources": ["overlay.css", "popupsound.wav"],
       "matches": ["*://*.messenger.com/*"]
+    },
+    {
+      "resources": ["overlay.css", "popupsound.wav"],
+      "matches": ["*://*.facebook.com/*"]
     }
   ],
   "permissions": ["storage"],

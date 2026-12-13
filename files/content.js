@@ -292,17 +292,11 @@ function isGroupChat() {
   return false;
 }
 
-function detectIsSelf(element) {
-  const mainChat = document.querySelector('div[role="main"]');
-  if (!mainChat) return false;
-
-  const chatRect = mainChat.getBoundingClientRect();
-  const elRect = element.getBoundingClientRect();
-
-  const elCenter = (elRect.left + elRect.right) / 2;
-  const chatCenter = (chatRect.left + chatRect.right) / 2;
-
-  return elCenter > chatCenter;
+function detectIsSelf(element, refRect) {
+  const e = element.getBoundingClientRect();
+  const gapRight = refRect.right - e.right; // khoảng cách bong bóng tới mép phải khung tin nhắn
+  const gapLeft = e.left - refRect.left; // khoảng cách tới mép trái
+  return gapRight < gapLeft; // dính phải hơn => tin của mình (A)
 }
 
 function sendJarToBackground(partnerName, jar, manual = false) {
@@ -431,6 +425,9 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 // ===== Đọc các tin đang có trong DOM (theo đúng thứ tự trên màn hình) =====
 function readVisible(mainChat) {
+  // THÊM 2 dòng này: lấy khung chứa tin nhắn THẬT (không phải cả trang)
+  const ref = getScroller() || mainChat;
+  const refRect = ref.getBoundingClientRect();
   const elements = Array.from(mainChat.querySelectorAll('div[dir="auto"]'));
   const validElements = [];
 
@@ -452,7 +449,7 @@ function readVisible(mainChat) {
       );
 
     if (!isUIGarbage) {
-      const isSelf = detectIsSelf(el);
+      const isSelf = detectIsSelf(el, refRect);
       validElements.push({
         text: text,
         isSelf: isSelf,
