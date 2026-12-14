@@ -16,6 +16,12 @@
   // Khóa lưu RIÊNG cho Facebook để không ghi đè dữ liệu của Messenger
   const STORE_KEY = "sentify_fb_tails_v1";
   const LAST_MSG_KEY = "sentify_fb_last_msg_at";
+  // ===== Chọn đoạn chat khi bấm logo =====
+  // false = CÁCH 1: lấy đoạn chat người dùng vừa bấm vào / đang gõ (không hỏi)
+  // true  = CÁCH 2: có từ 2 đoạn chat có tin thì hiện bảng hỏi "phân tích đoạn nào?"
+  const MANUAL_USE_PICKER = false;
+  const CLICK_VALID_MS = 2 * 60 * 1000; // cách 1: bấm vào ô quá 2 phút thì không còn tính là "ô vừa bấm"
+  const GROUP_RELEASE_MS = 20000; // nhận nhầm nhóm: sau 20 giây liên tục KHÔNG thấy dấu hiệu nhóm thì tự thả ra
   const DIAG_KEY = "sentify_show_diag"; // dùng chung công tắc bảng chẩn đoán
 
   // Selector vùng tin nhắn của ô chat nhỏ (nếu Facebook đổi thì chỉ cần sửa dòng này)
@@ -28,6 +34,7 @@
     advice: "-",
     reason: "-",
     stage: "đang khởi động...",
+    manual: "chưa bấm logo",
     name: "-",
     group: "-",
     elems: "-",
@@ -37,6 +44,9 @@
     resp: "chưa gửi lần nào",
     err: "",
   };
+
+  // Kết quả quét của TỪNG ô chat (để bảng hiện đủ mọi ô, không chỉ ô quét sau cùng)
+  let perChat = {};
 
   function renderDiag() {
     if (!document.body) return;
@@ -52,14 +62,16 @@
         "position:fixed;left:8px;bottom:8px;z-index:2147483647;background:rgba(0,0,0,1);color:#0f0;text-shadow:0 0 3px #000;font:12px/1.5 monospace;padding:8px 12px;border-radius:8px;pointer-events:none;max-width:520px;white-space:pre-wrap";
       document.body.appendChild(b);
     }
+    const chatLines = Object.values(perChat)
+      .map(
+        (p, i) =>
+          `  #${i + 1} ${p.name} | ${p.group ? "NHÓM" : "1-1"} | ${p.elems} khối | đếm ${p.count}/${BATCH_SIZE}\n      ${p.stage}`,
+      )
+      .join("\n");
     const t = `SENTIFY facebook.js: ĐÃ CHẠY
-  Bước: ${diag.stage}
   Số ô chat đang mở: ${diag.popups}
-  Tên đối phương: ${diag.name}
-  Là nhóm?: ${diag.group}
-  Lý do: ${diag.reason}
-  Số khối text thấy: ${diag.elems}
-  Đếm tin mới: ${diag.count}/${BATCH_SIZE}
+${chatLines || "  (chưa quét ô nào)"}
+  Nút logo: ${diag.manual}
   Đã gửi lên background: ${diag.sent} lần
   Phản hồi: ${diag.resp}
   AI nói: ${diag.advice}
@@ -98,10 +110,13 @@
   // ===== Bộ nhớ: mỗi ô chat một lọ riêng =====
   // chatMemory[id] = { partnerName, tail: [sig...], jar: [...], count }
   const chatMemory = {};
+  const groupChats = new Map(); // id ô nghi là nhóm -> mốc thời gian lần cuối thấy dấu hiệu nhóm (chỉ nhớ trong phiên, KHÔNG lưu)
   let settleUntil = Date.now() + 1500; // mới tải trang: đợi Facebook render
   let lastMsgAt = 0;
   let lastTs = 0;
   let lastChatId = null; // ô vừa nhận tin gần nhất (cho nút logo thủ công)
+  let lastClickedChatId = null; // ô người dùng vừa bấm vào gần nhất (ưu tiên số 1 cho nút logo)
+  let lastClickedAt = 0; // thời điểm bấm đó
 
   function hasStorage() {
     return (
@@ -136,6 +151,16 @@
     });
   }
   const storeReady = loadStore();
+
+  // Đánh dấu 1 ô là NHÓM (ghi lại lần cuối thấy dấu hiệu) + xóa lọ/mốc của ô đó.
+  // Không lưu vào storage, và tự thả ra nếu sau đó 20 giây không còn dấu hiệu nhóm.
+  function markAsGroup(chatId) {
+    groupChats.set(chatId, Date.now());
+    if (chatMemory[chatId]) {
+      delete chatMemory[chatId];
+      saveStore();
+    }
+  }
 
   function expireCountsIfIdle() {
     if (!lastMsgAt || Date.now() - lastMsgAt < MAX_AGE_MS) return;
@@ -443,7 +468,9 @@
             if (aiData.alert_type > 0) {
               showSentifyOverlay(
                 aiData.alert_type,
-                aiData.advice_text,
+                manual
+                  ? "Đoạn chat với " + partnerName + ": " + aiData.advice_text
+                  : aiData.advice_text,
                 aiData.suggestions,
                 manual,
               );
@@ -464,32 +491,245 @@
     }
   }
 
-  // Bấm logo extension: chọn ô chat đang gõ, hoặc ô vừa có tin mới nhất
+  // ===== Bảng chọn: "Bạn muốn phân tích đoạn chat nào?" =====
+  // Tự dựng trong Shadow DOM riêng của facebook.js (không đụng overlay.js / Messenger).
+  let pickerOpen = false;
+
+  function showChatPicker(cands, onPick, onCancel) {
+    if (document.getElementById("sentify-picker-wrapper")) return;
+    pickerOpen = true;
+
+    const wrapper = document.createElement("div");
+    wrapper.id = "sentify-picker-wrapper";
+    wrapper.style.cssText =
+      "position:fixed;top:0;left:0;width:100vw;height:100vh;z-index:2147483647;";
+    const root = wrapper.attachShadow({ mode: "open" });
+
+    const style = document.createElement("style");
+    style.textContent = `
+      :host { all: initial; }
+      * { box-sizing: border-box; font-family: "Inter","Segoe UI",Arial,sans-serif; }
+      .stage { position: fixed; inset: 0; background: rgba(0,0,0,.4); display: flex; justify-content: center; align-items: center; }
+      .card { width: 420px; max-width: 94vw; max-height: 90vh; background: #fff08c; border-radius: 22px; padding: 8px; box-shadow: 0 10px 40px rgba(0,0,0,.35); }
+      .inner { background: linear-gradient(180deg,#fff 0%,#fff 25%,#b6c3cd 100%); border-radius: 16px; padding: 18px 18px 16px; display: flex; flex-direction: column; gap: 10px; max-height: calc(90vh - 16px); overflow-y: auto; position: relative; }
+      .title { margin: 0 34px 0 0; color: #026671; font-size: 17px; font-weight: 700; }
+      .hint { margin: 0 0 4px; color: #64748b; font-size: 12.5px; }
+      .close { position: absolute; top: 10px; right: 10px; width: 30px; height: 30px; border: none; border-radius: 15px; background: #fff; color: #e8553a; font-weight: 700; font-size: 15px; cursor: pointer; padding: 0; }
+      .close:hover { background: #fadbd8; }
+      .item { width: 100%; text-align: left; border: none; border-radius: 12px; padding: 10px 14px; background: #7fc1cc; color: #fff; cursor: pointer; display: flex; flex-direction: column; gap: 3px; transition: transform .18s ease, background .18s ease, box-shadow .18s ease; }
+      .item:hover { background: #038998; transform: scale(1.02); box-shadow: 0 4px 12px rgba(3,137,152,.35); }
+      .name { font-size: 14px; font-weight: 700; }
+      .prev { font-size: 12px; opacity: .95; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    `;
+    root.appendChild(style);
+
+    const stage = document.createElement("div");
+    stage.className = "stage";
+    const card = document.createElement("div");
+    card.className = "card";
+    const inner = document.createElement("div");
+    inner.className = "inner";
+
+    const title = document.createElement("p");
+    title.className = "title";
+    title.textContent = "Bạn muốn phân tích đoạn chat nào?";
+    const hint = document.createElement("p");
+    hint.className = "hint";
+    hint.textContent = "Đang có nhiều đoạn chat mở. Chọn một đoạn để SENTIFY gợi ý.";
+    const closeBtn = document.createElement("button");
+    closeBtn.className = "close";
+    closeBtn.textContent = "✕";
+
+    inner.append(title, hint, closeBtn);
+
+    const close = () => {
+      document.removeEventListener("keydown", onKey, true);
+      wrapper.remove();
+      pickerOpen = false;
+    };
+    const cancel = () => {
+      close();
+      onCancel();
+    };
+    const onKey = (e) => {
+      if (e.key === "Escape") {
+        e.stopPropagation();
+        cancel();
+      }
+    };
+    document.addEventListener("keydown", onKey, true);
+
+    cands.forEach((cand) => {
+      const last = cand.mem.jar[cand.mem.jar.length - 1];
+      const btn = document.createElement("button");
+      btn.className = "item";
+      const nm = document.createElement("span");
+      nm.className = "name";
+      nm.textContent = cand.c.name;
+      const pv = document.createElement("span");
+      pv.className = "prev";
+      pv.textContent =
+        (last.isSelf ? "Bạn: " : "Họ: ") + last.text.slice(0, 60);
+      btn.append(nm, pv);
+      btn.addEventListener("click", () => {
+        close();
+        onPick(cand);
+      });
+      inner.appendChild(btn);
+    });
+
+    closeBtn.addEventListener("click", cancel);
+    stage.addEventListener("mousedown", (e) => {
+      if (e.target === stage) cancel(); // bấm ra ngoài thẻ = hủy
+    });
+
+    card.appendChild(inner);
+    stage.appendChild(card);
+    root.appendChild(stage);
+    document.body.appendChild(wrapper);
+  }
+
+  function sendManual({ c, mem }) {
+    manualBusy = true;
+    diag.manual =
+      "🖱 Gửi " + mem.jar.length + " tin của '" + c.name + "' cho AI";
+    sendJarToBackground(mem.partnerName, mem.jar, true);
+    mem.count = 0;
+    saveStore();
+    renderDiag();
+  }
+
+  // Bấm logo extension:
+  //  - lọc ra các ô có tin trong lọ và KHÔNG phải nhóm (ô nhóm bị xóa lọ)
+  //  - 0 ô: báo trong bảng đen | 1 ô: gửi luôn | từ 2 ô: hiện bảng cho người dùng chọn
   async function handleManualRequest() {
     await storeReady;
-    if (manualBusy || isSentifyCountFrozen()) return;
+    if (manualBusy || pickerOpen || isSentifyCountFrozen()) return;
+    if (!MANUAL_USE_PICKER) return handleManualByClick();
 
-    const roots = getChatRoots();
-    const target =
-      roots.find((c) => c.root.parentElement.contains(document.activeElement)) ||
-      roots.find((c) => c.id === lastChatId) ||
-      roots[0];
-    const mem = target && chatMemory[target.id];
+    const cands = [];
+    let removedGroups = 0;
+    for (const c of getChatRoots()) {
+      const mem = chatMemory[c.id];
+      if (!mem || !Array.isArray(mem.jar) || mem.jar.length === 0) continue;
 
-    if (!mem || !Array.isArray(mem.jar) || mem.jar.length === 0) {
-      diag.stage =
-        "⚠ Bấm logo nhưng lọ đang rỗng (chưa có tin) -> không gửi AI";
+      if (!FORCE_ALLOW_GROUP) {
+        const nowGroup = isGroupChat(c.root, c.name);
+        const suspected =
+          groupChats.has(c.id) &&
+          Date.now() - groupChats.get(c.id) < GROUP_RELEASE_MS;
+        if (nowGroup || suspected) {
+          if (nowGroup) {
+            markAsGroup(c.id); // ghi nhận nhóm + xóa lọ/mốc
+          } else {
+            delete chatMemory[c.id]; // chỉ nghi ngờ: vẫn xóa lọ cho chắc
+            saveStore();
+          }
+          removedGroups++;
+          continue;
+        }
+      }
+      cands.push({ c, mem });
+    }
+
+    if (cands.length === 0) {
+      diag.manual = removedGroups
+        ? "✗ Bấm logo: ô có tin là CHAT NHÓM -> đã xóa lọ, không gửi AI"
+        : "⚠ Bấm logo nhưng không có lọ nào có tin -> không gửi AI";
       renderDiag();
       return;
     }
 
-    manualBusy = true;
-    diag.stage =
-      "🖱 Người dùng bấm logo -> gửi " + mem.jar.length + " tin cho AI";
-    sendJarToBackground(mem.partnerName, mem.jar, true);
-    mem.count = 0;
-    diag.count = 0;
-    saveStore();
+    // Ô bạn vừa bấm vào xếp đầu, sau đó ô có tin mới nhất
+    const lastJarTs = (x) => x.mem.jar[x.mem.jar.length - 1].ts || 0;
+    cands.sort(
+      (a, b) =>
+        (b.c.id === lastClickedChatId) - (a.c.id === lastClickedChatId) ||
+        lastJarTs(b) - lastJarTs(a),
+    );
+
+    if (cands.length === 1) {
+      sendManual(cands[0]);
+      return;
+    }
+
+    manualBusy = true; // khóa lúc bảng chọn đang mở
+    diag.manual = "❓ Có " + cands.length + " đoạn chat -> đang chờ người dùng chọn";
+    renderDiag();
+    showChatPicker(
+      cands,
+      (picked) => sendManual(picked),
+      () => {
+        manualBusy = false;
+        diag.manual = "↩ Người dùng đóng bảng chọn, không gửi AI";
+        renderDiag();
+      },
+    );
+  }
+
+  // CÁCH 1: chọn đúng 1 ô theo thứ tự ưu tiên, không hỏi người dùng
+  //   ô vừa bấm vào (trong CLICK_VALID_MS) > ô đang gõ > ô vừa có tin mới > ô đầu tiên
+  // rồi: lọ có tin? -> có phải nhóm? (nhóm: xóa lọ, không gửi) -> gửi AI
+  function handleManualByClick() {
+    const roots = getChatRoots();
+    let reason = "";
+    let target = null;
+    const pick = (why, fn) => {
+      if (target) return;
+      const t = roots.find(fn);
+      if (t) {
+        target = t;
+        reason = why;
+      }
+    };
+    pick(
+      "ô bạn vừa bấm vào",
+      (c) => c.id === lastClickedChatId && Date.now() - lastClickedAt < CLICK_VALID_MS,
+    );
+    pick("ô đang gõ", (c) => c.root.parentElement.contains(document.activeElement));
+    pick("ô vừa có tin mới", (c) => c.id === lastChatId);
+    pick("ô đầu tiên", () => true);
+
+    if (!target) {
+      diag.manual = "⚠ Bấm logo nhưng không có ô chat nào đang mở";
+      renderDiag();
+      return;
+    }
+
+    const mem = chatMemory[target.id];
+
+    // Bước 1: lọ có tin không?
+    if (!mem || !Array.isArray(mem.jar) || mem.jar.length === 0) {
+      diag.manual =
+        "⚠ Bấm logo -> chọn '" + target.name + "' (" + reason + ") nhưng lọ rỗng -> không gửi AI";
+      renderDiag();
+      return;
+    }
+
+    // Bước 2: lọ có tin -> có phải nhóm không? Là nhóm thì xóa lọ, không gửi
+    if (!FORCE_ALLOW_GROUP) {
+      const nowGroup = isGroupChat(target.root, target.name);
+      const suspected =
+        groupChats.has(target.id) &&
+        Date.now() - groupChats.get(target.id) < GROUP_RELEASE_MS;
+      if (nowGroup || suspected) {
+        if (nowGroup) {
+          markAsGroup(target.id);
+        } else {
+          delete chatMemory[target.id];
+          saveStore();
+        }
+        diag.manual =
+          "✗ Bấm logo -> '" + target.name + "' là CHAT NHÓM -> đã xóa lọ, không gửi AI";
+        renderDiag();
+        return;
+      }
+    }
+
+    // Bước 3: gửi AI
+    sendManual({ c: target, mem });
+    diag.manual += " (chọn vì: " + reason + ")";
+    renderDiag();
   }
 
   // ===== Xử lý một tin mới =====
@@ -513,7 +753,7 @@
       chrome.storage.local.set({ [LAST_MSG_KEY]: ts });
     } catch (e) {}
 
-    if (isSentifyCountFrozen()) {
+    if (isSentifyCountFrozen() || pickerOpen) {
       diag.count = mem.count;
       diag.stage =
         "🔒 Đang chờ AI / popup đang hiện (tin vẫn vào lọ, count đứng yên)";
@@ -588,18 +828,47 @@
       diag.stage = "✗ Không có ô chat nào đang mở";
       return;
     }
-    for (const c of chats) scanChat(c);
+    perChat = {};
+    for (const c of chats) {
+      scanChat(c);
+      perChat[c.id] = {
+        name: c.name,
+        group: diag.group,
+        elems: diag.elems,
+        count: diag.count,
+        stage: diag.stage,
+      };
+    }
   }
 
   function scanChat({ root, id: chatId, name }) {
     diag.name = name;
     diag.count = chatMemory[chatId] ? chatMemory[chatId].count : "chưa có mốc";
 
+    // Luôn kiểm tra lại mỗi lần quét. Thấy dấu hiệu nhóm -> chặn + xóa lọ.
+    // Đang bị nghi là nhóm mà tạm không thấy dấu hiệu (màn hình chỉ có tin 1 người):
+    // vẫn chặn, nhưng sau GROUP_RELEASE_MS không thấy lại thì tự thả (phòng nhận nhầm 1-1).
     const _g = isGroupChat(root, name);
     diag.group = _g;
-    if (_g && !FORCE_ALLOW_GROUP) {
-      diag.stage = "✗ Bị nhận là CHAT NHÓM nên bỏ qua";
-      return;
+    if (!FORCE_ALLOW_GROUP) {
+      if (_g) {
+        markAsGroup(chatId);
+        diag.stage = "✗ Bị nhận là CHAT NHÓM nên bỏ qua";
+        return;
+      }
+      if (groupChats.has(chatId)) {
+        const quiet = Date.now() - groupChats.get(chatId);
+        if (quiet < GROUP_RELEASE_MS) {
+          diag.group = true;
+          diag.reason +=
+            " | từng bị nghi là nhóm, đang xác nhận lại (" +
+            Math.ceil((GROUP_RELEASE_MS - quiet) / 1000) +
+            "s)";
+          diag.stage = "✗ Nghi là CHAT NHÓM, tạm bỏ qua";
+          return;
+        }
+        groupChats.delete(chatId); // 20s không thấy dấu hiệu nhóm -> coi là 1-1
+      }
     }
 
     const visible = readVisible(root);
@@ -664,6 +933,21 @@
     lastChatId = chatId;
     newMessages.forEach((msg) => pushToJar(mem, msg));
   }
+
+  // Ghi nhớ ô chat mà người dùng vừa bấm vào (để nút logo biết đang nói về ô nào)
+  document.addEventListener(
+    "mousedown",
+    (e) => {
+      for (const c of getChatRoots()) {
+        if (c.root.parentElement.contains(e.target)) {
+          lastClickedChatId = c.id;
+          lastClickedAt = Date.now();
+          return;
+        }
+      }
+    },
+    true,
+  );
 
   // ===== Kích hoạt quét =====
   const observer = new MutationObserver((muts) => {
